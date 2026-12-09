@@ -4,11 +4,22 @@ set -eu
 base=${MIHOMO_BASE:-/data/plugins/mihomo}
 target=$1
 [ -s "$base/ruleset/u60-dns-cn.mrs" ] || { echo 'Missing mainland DNS domain ruleset' >&2; exit 1; }
+
+DNS_PROXY_GROUP=""
 if [ -s "$base/dns-proxy-group" ]; then
-    DNS_PROXY_GROUP=$(cat "$base/dns-proxy-group")
-else
-    DNS_PROXY_GROUP=$("$base/yq" '."proxy-groups"[0].name // ""' "$target")
+    cand=$(tr -d '\r\n' < "$base/dns-proxy-group")
+    export DNS_PROXY_GROUP="$cand"
+    if [ -n "$cand" ] && "$base/yq" -e '."proxy-groups"[] | select(.name == strenv(DNS_PROXY_GROUP))' "$target" >/dev/null 2>&1; then
+        DNS_PROXY_GROUP="$cand"
+    else
+        DNS_PROXY_GROUP=""
+    fi
 fi
+
+if [ -z "$DNS_PROXY_GROUP" ]; then
+    DNS_PROXY_GROUP=$("$base/yq" '([."proxy-groups"[] | select(.type == "select" and .name != "DIRECT" and .name != "REJECT") | .name][0]) // ([."proxy-groups"[] | select(.name != "DIRECT" and .name != "REJECT") | .name][0]) // ""' "$target")
+fi
+
 export DNS_PROXY_GROUP
 [ -n "$DNS_PROXY_GROUP" ] && [ "$DNS_PROXY_GROUP" != DIRECT ] && [ "$DNS_PROXY_GROUP" != REJECT ]
 "$base/yq" -e '."proxy-groups"[] | select(.name == strenv(DNS_PROXY_GROUP))' "$target" >/dev/null

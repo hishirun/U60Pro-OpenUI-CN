@@ -6,7 +6,7 @@
 | 组件 | 源码 | 目标路径 |
 |---|---|---|
 | 首页指标 | `scripts/device/home-qci.cgi` | dashboard `cgi-bin/home-qci` |
-| Mihomo 扩展 | `scripts/device/mihomo-*.cgi` | dashboard 对应 `cgi-bin/` 名称（去掉 `.cgi`） |
+| Mihomo 扩展 | `scripts/device/mihomo-*.cgi`、`mihomo-profiles-lib.sh`、`mihomo-auto-update.sh`、`render-mihomo-config.sh`、`mihomo-templates/` | dashboard `cgi-bin/mihomo-*`（去掉 `.cgi`）、`/data/plugins/mihomo/`（`profiles-lib.sh`、`auto-update.sh`、`render-config.sh`、`templates/`） |
 | WireGuard API | `scripts/device/wireguard.cgi` | dashboard `cgi-bin/wireguard` |
 | 短信转发 API | `scripts/device/sms-forward.cgi` | dashboard `cgi-bin/sms-forward` |
 | WireGuard 服务 | `wireguard-service.sh`、`wireguard-parse.awk`、`wireguard-scope.sh`、`wireguard-watch.sh` | `/data/plugins/wireguard/` 下命名为 `service.sh`、`parse.awk`、`scope.sh`、`watch.sh` |
@@ -110,6 +110,15 @@ GB 按原厂 1024³ 字节换算；不改月重置日。回读失败恢复之前
 不明不自动重复发送；回复由已有转发通道推送，启用流量同步时同时更新限额。
 其他真正使用 UTC 时钟的设备可设 `clock_mode: "utc"`。不要复制设备运行账本或
 推送配置到仓库，也不要同时运行另一套每日查询任务，以免重复查询。
+
+## 可选 Mihomo 多配置管理与模板转换
+
+将 `mihomo-profiles.cgi`、`mihomo-subscription.cgi`、`mihomo-connect.cgi`、`mihomo-transparent.cgi` 安装至面板 `cgi-bin/`（去掉 `.cgi` 后缀，权限 755）；将 `mihomo-profiles-lib.sh`、`mihomo-auto-update.sh`、`render-mihomo-config.sh` 安装为 `/data/plugins/mihomo/` 下的 `profiles-lib.sh`、`auto-update.sh`、`render-config.sh`，并将 `scripts/device/mihomo-templates/` 复制到 `/data/plugins/mihomo/templates/`。
+
+- **多配置与无损迁移**：首次调用自动将原有 `subscription.url` + `config.yaml` 迁移为默认配置，支持自定义名称、一键切换热重载与校验失败自动回滚。
+- **内置模板自动转换**：内置 5 套预设（原样保留 + 4 套基于 [HenryChiao/MIHOMO_YAMLS](https://github.com/HenryChiao/MIHOMO_YAMLS) 与 MetaCubeX 官方规则集的 `.mrs` 轻量方案），保存或刷新时自动合并订阅节点并通过 `mihomo -t` 校验。
+- **定时自动更新**：每个配置可独立设置自动更新周期（6h/12h/24h/72h/168h），设备端可按需通过 cron（如每小时执行 `/bin/sh /data/plugins/mihomo/auto-update.sh`）触发后台刷新。
+- **多接口面板连接**：`mihomo-connect` 校验 `SERVER_ADDR` 属于本机任意网卡 IPv4（LAN / WireGuard / Tailscale 等），避免通过隧道访问时出现面板地址不匹配。
 
 ## 可选 Mihomo DNS 分流
 

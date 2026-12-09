@@ -1,0 +1,508 @@
+# U60 Pro Preset: ai-streaming
+# Derived from HenryChiao/MIHOMO_YAMLS (MihomoProPlus.yaml & 666OS/MihomoPro_Config.yaml)
+
+sniffer:
+  enable: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - "Mijia Cloud"
+    - "+.push.apple.com"
+    - "+.lan"
+    - "+.local"
+
+dns:
+  enable: true
+  ipv6: true
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - "+.lan"
+    - "+.local"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.market.xiaomi.com"
+    - "+.push.apple.com"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+    - "rule-set:Private"
+    - "rule-set:Direct"
+    - "rule-set:China"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+
+proxy-groups:
+  - name: 节点选择
+    type: select
+    proxies:
+      - 自动选择
+      - 故障转移
+      - 香港节点
+      - 日本节点
+      - 新加坡节点
+      - 台湾节点
+      - 美国节点
+      - 欧洲节点
+      - 其他地区
+      - 手动选择
+      - DIRECT
+
+  - name: 自动选择
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    exclude-filter: "(?i)(群|邀请|返利|官网|客服|网站|网址|获取|订阅|流量|到期|过期|剩余|重置|距离|套餐|官方|频道|教程|更新|USE|USED|TOTAL|EXPIRE|EMAIL|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 故障转移
+    type: fallback
+    proxies:
+      - 香港节点
+      - 日本节点
+      - 新加坡节点
+      - 台湾节点
+      - 美国节点
+      - 欧洲节点
+      - 其他地区
+      - 手动选择
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    lazy: true
+
+  - name: 人工智能
+    type: select
+    proxies:
+      - 美国节点
+      - 日本节点
+      - 新加坡节点
+      - 欧洲节点
+      - 台湾节点
+      - 节点选择
+      - 手动选择
+      - DIRECT
+
+  - name: YouTube
+    type: select
+    proxies:
+      - 节点选择
+      - 香港节点
+      - 日本节点
+      - 新加坡节点
+      - 台湾节点
+      - 美国节点
+      - 欧洲节点
+      - 手动选择
+
+  - name: Netflix
+    type: select
+    proxies:
+      - 新加坡节点
+      - 台湾节点
+      - 香港节点
+      - 日本节点
+      - 美国节点
+      - 节点选择
+      - 手动选择
+
+  - name: Disney+
+    type: select
+    proxies:
+      - 新加坡节点
+      - 台湾节点
+      - 香港节点
+      - 日本节点
+      - 美国节点
+      - 节点选择
+      - 手动选择
+
+  - name: Spotify
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 新加坡节点
+      - 香港节点
+      - 日本节点
+      - 台湾节点
+      - 手动选择
+      - DIRECT
+
+  - name: 国际媒体
+    type: select
+    proxies:
+      - 节点选择
+      - 香港节点
+      - 台湾节点
+      - 日本节点
+      - 新加坡节点
+      - 美国节点
+      - 欧洲节点
+      - 手动选择
+
+  - name: Telegram
+    type: select
+    proxies:
+      - 节点选择
+      - 新加坡节点
+      - 香港节点
+      - 日本节点
+      - 美国节点
+      - 欧洲节点
+      - 手动选择
+
+  - name: Twitter
+    type: select
+    proxies:
+      - 节点选择
+      - 日本节点
+      - 香港节点
+      - 新加坡节点
+      - 美国节点
+      - 手动选择
+
+  - name: GitHub
+    type: select
+    proxies:
+      - 节点选择
+      - 香港节点
+      - 日本节点
+      - 新加坡节点
+      - 美国节点
+      - DIRECT
+
+  - name: 谷歌服务
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 新加坡节点
+      - 香港节点
+      - 手动选择
+
+  - name: 苹果服务
+    type: select
+    proxies:
+      - DIRECT
+      - 节点选择
+      - 香港节点
+      - 美国节点
+      - 日本节点
+
+  - name: 国内流量
+    type: select
+    proxies:
+      - DIRECT
+      - 节点选择
+
+  - name: 漏网之鱼
+    type: select
+    proxies:
+      - 节点选择
+      - DIRECT
+      - 自动选择
+      - 手动选择
+
+  - name: 手动选择
+    type: select
+    include-all: true
+    exclude-type: direct
+    exclude-filter: "(?i)(群|邀请|返利|官网|客服|网站|网址|获取|订阅|流量|到期|过期|剩余|重置|距离|套餐|官方|频道|教程|更新|USE|USED|TOTAL|EXPIRE|EMAIL|DIRECT)"
+
+  - name: 香港节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(港|🇭🇰|HK|Hong|HKG)"
+    exclude-filter: "(?i)(群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 台湾节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(台|🇹🇼|🇼🇸|TW|Tai|TPE)"
+    exclude-filter: "(?i)(群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 日本节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(日|🇯🇵|JP|Japan|Tokyo|Osaka|NRT|HND|KIX)"
+    exclude-filter: "(?i)(尼日利亚|群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 新加坡节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(坡|狮城|🇸🇬|SG|Sing|SIN)"
+    exclude-filter: "(?i)(群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 美国节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(美|🇺🇸|US|USA|United States|LAX|SJC|SEA|SFO|JFK|ORD|IAD|Seattle|Los Angeles)"
+    exclude-filter: "(?i)(Australia|群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 欧洲节点
+    type: url-test
+    include-all: true
+    exclude-type: direct
+    filter: "(?i)(英|德|法|荷|瑞|意|西|波|芬|爱尔兰|🇬🇧|🇩🇪|🇫🇷|🇳🇱|🇨🇭|🇮🇹|🇪🇸|🇵🇱|🇸🇪|🇫🇮|UK|DE|FR|NL|GB|FRA|AMS|LHR|CDG)"
+    exclude-filter: "(?i)(群|邀请|官网|流量|到期|过期|剩余|DIRECT)"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+
+  - name: 其他地区
+    type: select
+    include-all: true
+    exclude-type: direct
+    exclude-filter: "(?i)(港|🇭🇰|HK|Hong|HKG|台|🇹🇼|🇼🇸|TW|Tai|TPE|日|🇯🇵|JP|Japan|Tokyo|Osaka|NRT|HND|KIX|坡|狮城|🇸🇬|SG|Sing|SIN|美|🇺🇸|US|USA|United States|LAX|SJC|SEA|SFO|JFK|ORD|IAD|Seattle|Los Angeles|英|德|法|荷|瑞|意|西|波|芬|爱尔兰|🇬🇧|🇩🇪|🇫🇷|🇳🇱|🇨🇭|🇮🇹|🇪🇸|🇵🇱|🇸🇪|🇫🇮|UK|DE|FR|NL|GB|FRA|AMS|LHR|CDG|群|邀请|返利|官网|客服|网站|网址|获取|订阅|流量|到期|过期|剩余|重置|距离|套餐|官方|频道|教程|更新|USE|USED|TOTAL|EXPIRE|EMAIL|DIRECT)"
+
+rule-providers:
+  Private:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Private.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Private.mrs
+  Direct:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Direct.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Direct.mrs
+  AppleCN:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-AppleCN.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/AppleCN.mrs
+  Apple:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Apple.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Apple.mrs
+  Download:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Download.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Download.mrs
+  AI:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-AI.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/AI.mrs
+  YouTube:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-YouTube.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/YouTube.mrs
+  Netflix:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Netflix.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Netflix.mrs
+  Disney:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Disney.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Disney.mrs
+  Spotify:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Spotify.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Spotify.mrs
+  Streaming:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Streaming.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Streaming.mrs
+  Telegram:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Telegram.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Telegram.mrs
+  Twitter:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Twitter.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Twitter.mrs
+  GitHub:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-mcx-github.mrs
+    url: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/github.mrs
+  Google:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Google.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Google.mrs
+  Proxy:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-Proxy.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Proxy.mrs
+  China:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-China.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/China.mrs
+  PrivateIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-PrivateIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Private.mrs
+  AIIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-AIIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/AI.mrs
+  TelegramIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-TelegramIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Telegram.mrs
+  NetflixIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-NetflixIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Netflix.mrs
+  StreamingIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-StreamingIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Streaming.mrs
+  GoogleIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-GoogleIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Google.mrs
+  ProxyIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-ProxyIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/Proxy.mrs
+  ChinaIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    path: ./ruleset/tpl-666-ChinaIP.mrs
+    url: https://cdn.jsdelivr.net/gh/666OS/rules@release/mihomo/ip/China.mrs
+
+rules:
+  - RULE-SET,Private,DIRECT
+  - RULE-SET,Direct,DIRECT
+  - RULE-SET,AppleCN,DIRECT
+  - RULE-SET,Download,DIRECT
+  - RULE-SET,AI,人工智能
+  - RULE-SET,YouTube,YouTube
+  - RULE-SET,Netflix,Netflix
+  - RULE-SET,Disney,Disney+
+  - RULE-SET,Spotify,Spotify
+  - RULE-SET,Streaming,国际媒体
+  - RULE-SET,Telegram,Telegram
+  - RULE-SET,Twitter,Twitter
+  - RULE-SET,GitHub,GitHub
+  - RULE-SET,Google,谷歌服务
+  - RULE-SET,Apple,苹果服务
+  - RULE-SET,Proxy,节点选择
+  - RULE-SET,China,国内流量
+  - RULE-SET,PrivateIP,DIRECT,no-resolve
+  - RULE-SET,AIIP,人工智能,no-resolve
+  - RULE-SET,TelegramIP,Telegram,no-resolve
+  - RULE-SET,NetflixIP,Netflix,no-resolve
+  - RULE-SET,StreamingIP,国际媒体,no-resolve
+  - RULE-SET,GoogleIP,谷歌服务,no-resolve
+  - RULE-SET,ProxyIP,节点选择,no-resolve
+  - RULE-SET,ChinaIP,国内流量,no-resolve
+  - MATCH,漏网之鱼

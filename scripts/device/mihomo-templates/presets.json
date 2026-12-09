@@ -1,0 +1,47 @@
+[
+  {
+    "id": "raw",
+    "name": "原样保留订阅",
+    "badge": "原样",
+    "description": "保留机场订阅自带的策略组、规则集与分流逻辑，仅注入路由器运行参数与 DNS/透明代理设置。",
+    "tags": ["原样", "机场自带"],
+    "source_ref": "",
+    "yaml_file": ""
+  },
+  {
+    "id": "general-balanced",
+    "name": "通用均衡分流",
+    "badge": "推荐",
+    "description": "源自 HenryChiao/666OS OneTouch 通用方案，按地区自动测速与故障转移，覆盖 AI、电报、社媒与流媒体，适合日常主力使用。",
+    "tags": ["推荐", "均衡分流", "MRS轻量"],
+    "source_ref": "HenryChiao/MIHOMO_YAMLS: THEYAMLS/General_Config/666OS/OneTouch_Config.yaml",
+    "yaml_file": "general-balanced.yaml"
+  },
+  {
+    "id": "general-adblock",
+    "name": "通用进阶 + 去广告",
+    "badge": "去广告",
+    "description": "源自 HenryChiao MihomoProPlus，集成广告与追踪器拦截规则（可随时切换放行），并细分苹果、谷歌、微软、GitHub 与游戏分流。",
+    "tags": ["去广告", "隐私防护", "进阶分流"],
+    "source_ref": "HenryChiao/MIHOMO_YAMLS: THEYAMLS/General_Config/HenryChiao/MihomoProPlus.yaml",
+    "yaml_file": "general-adblock.yaml"
+  },
+  {
+    "id": "ai-streaming",
+    "name": "AI 与流媒体专项",
+    "badge": "AI/影音",
+    "description": "针对 OpenAI/Claude/Gemini 与 YouTube/Netflix/Disney+/Spotify 独立分流；AI 组默认优先美/日/新节点，自动避开不支持地区。",
+    "tags": ["AI优化", "流媒体解锁", "细粒度"],
+    "source_ref": "HenryChiao/MIHOMO_YAMLS: THEYAMLS/General_Config/HenryChiao/MihomoProPlus.yaml",
+    "yaml_file": "ai-streaming.yaml"
+  },
+  {
+    "id": "official-clean",
+    "name": "官方纯净精简",
+    "badge": "轻量",
+    "description": "源自 MetaCubeX 官方 rule-set 模板，100% 采用官方 MRS 二进制规则集，策略组清晰、内存占用极低，适合轻量稳定运行。",
+    "tags": ["官方模板", "极简轻量", "低内存"],
+    "source_ref": "HenryChiao/MIHOMO_YAMLS: THEYAMLS/Official_Examples/Metacubex/rule-set_config.yaml",
+    "yaml_file": "official-clean.yaml"
+  }
+]

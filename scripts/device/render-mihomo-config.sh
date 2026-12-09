@@ -1,12 +1,33 @@
 #!/bin/sh
 set -eu
-base=/data/plugins/mihomo
+base=${MIHOMO_BASE:-/data/plugins/mihomo}
 source=$1
 target=$2
+template=${3:-raw}
+
 export MIHOMO_SECRET
 MIHOMO_SECRET=$(sed -n 's/^secret: "\([A-Za-z0-9_-]*\)"$/\1/p' "$base/config.yaml")
 [ -n "$MIHOMO_SECRET" ]
-"$base/yq" 'pick(["proxies", "proxy-groups", "proxy-providers", "rule-providers", "rules", "sub-rules", "hosts", "sniffer", "dns"])' "$source" > "$target"
+
+if [ -z "$template" ] || [ "$template" = "raw" ]; then
+    "$base/yq" 'pick(["proxies", "proxy-groups", "proxy-providers", "rule-providers", "rules", "sub-rules", "hosts", "sniffer", "dns"])' "$source" > "$target"
+else
+    case "$template" in
+        *[!A-Za-z0-9_-]*) echo "Invalid template id: $template" >&2; exit 1 ;;
+    esac
+    tpl_file=""
+    if [ -s "$base/templates/presets.json" ]; then
+        tpl_file=$(TPL_ID="$template" "$base/yq" -p=json -r '(if kind == "seq" then . else (.presets // .templates // []) end)[] | select(.id == strenv(TPL_ID)) | .yaml_file // ""' "$base/templates/presets.json" 2>/dev/null || true)
+    fi
+    [ -n "$tpl_file" ] || tpl_file="$template.yaml"
+    case "$tpl_file" in
+        */*|*..*) echo "Invalid template file: $tpl_file" >&2; exit 1 ;;
+    esac
+    tpl="$base/templates/$tpl_file"
+    [ -s "$tpl" ] || { echo "Template not found: $tpl" >&2; exit 1; }
+    "$base/yq" eval-all '(select(fileIndex == 0) | pick(["proxies", "proxy-providers", "hosts"])) * (select(fileIndex == 1) | pick(["proxy-groups", "rule-providers", "rules", "sniffer", "dns"]))' "$source" "$tpl" > "$target"
+fi
+
 if [ "$("$base/yq" '."proxy-groups" | length' "$target")" = 0 ]; then
     "$base/yq" -i '."proxy-groups" = [{"name":"节点选择","type":"select","proxies":(["自动选择","DIRECT"] + [.proxies[].name]),"use":((."proxy-providers" // {}) | keys)},{"name":"自动选择","type":"url-test","proxies":[.proxies[].name],"use":((."proxy-providers" // {}) | keys),"url":"https://www.gstatic.com/generate_204","interval":300}]' "$target"
 fi
