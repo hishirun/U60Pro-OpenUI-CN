@@ -28,16 +28,27 @@ export DNS_CN_PATH="$base/ruleset/u60-dns-cn.mrs"
  ."rule-providers"."u60-dns-cn" = {"type":"file","behavior":"domain","format":"mrs","path":strenv(DNS_CN_PATH)} |
  .dns.enable = true |
  .dns.ipv6 = true |
- .dns.listen = "127.0.0.1:1053" |
+ .dns.listen = ":1053" |
  .dns."cache-algorithm" = "arc" |
  .dns."enhanced-mode" = "fake-ip" |
  .dns."fake-ip-filter-mode" = "blacklist" |
  .dns."fake-ip-filter" = (((.dns."fake-ip-filter" // []) + [
    "rule-set:u60-dns-cn", "+.cn",
-   "+.jd.com", "+.360buyimg.com", "+.taobao.com", "+.tmall.com",
-   "+.alicdn.com", "+.alipay.com", "+.alipayobjects.com", "+.mmstat.com",
-   "+.qq.com", "+.qqmusic.com", "+.tencent.com", "+.gtimg.com", "+.music.163.com",
-   "+.douyinvod.com", "+.douyinpic.com", "+.byteimg.com", "+.amemv.com",
+   "+.jd.com", "+.360buyimg.com", "+.jddebug.com",
+   "+.taobao.com", "+.tmall.com", "+.alicdn.com", "+.tbcache.com",
+   "+.alipay.com", "+.alipayobjects.com", "+.mmstat.com",
+   "+.pinduoduo.com", "+.yangkeduo.com", "+.pddpic.com",
+   "+.meituan.com", "+.meituan.net", "+.dianping.com", "+.ele.me",
+   "+.amap.com", "+.autonavi.com",
+   "+.qq.com", "+.qqmusic.com", "+.tencent.com", "+.tencent-cloud.net", "+.gtimg.com", "+.qpic.cn", "+.tdnsv6.com",
+   "+.douyinvod.com", "+.douyinpic.com", "+.douyincdn.com", "+.byteimg.com", "+.amemv.com", "+.snssdk.com", "+.toutiao.com",
+   "+.bilibili.com", "+.hdslb.com", "+.bilivideo.com",
+   "+.xiaohongshu.com", "+.xhscdn.com",
+   "+.kuaishou.com", "+.yximgs.com",
+   "+.music.163.com", "+.163.com", "+.126.net",
+   "+.weibo.com", "+.baidu.com", "+.bdstatic.com",
+   "+.mi.com", "+.xiaomi.com", "+.huawei.com",
+   "+.apple.com.cn", "+.icloud.com.cn",
    "+.lan", "+.local"
  ]) | unique) |
  .dns."default-nameserver" = ["223.5.5.5", "119.29.29.29"] |
@@ -51,21 +62,55 @@ export DNS_CN_PATH="$base/ruleset/u60-dns-cn.mrs"
  .dns."nameserver-policy"."+.cn" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.jd.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.360buyimg.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.jddebug.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.taobao.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.tmall.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.alicdn.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.tbcache.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.alipay.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.alipayobjects.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.mmstat.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.pinduoduo.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.yangkeduo.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.pddpic.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.meituan.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.meituan.net" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.dianping.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.ele.me" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.amap.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.autonavi.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.qq.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
  .dns."nameserver-policy"."+.qqmusic.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
  .dns."nameserver-policy"."+.tencent.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.tencent-cloud.net" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
  .dns."nameserver-policy"."+.gtimg.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
- .dns."nameserver-policy"."+.music.163.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.qpic.cn" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.tdnsv6.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
  .dns."nameserver-policy"."+.douyinvod.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.douyinpic.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.douyincdn.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.byteimg.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."nameserver-policy"."+.amemv.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.snssdk.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.toutiao.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.bilibili.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.hdslb.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.bilivideo.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.xiaohongshu.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.xhscdn.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.kuaishou.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.yximgs.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.music.163.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.163.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.126.net" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.weibo.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.baidu.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.bdstatic.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.mi.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.xiaomi.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.huawei.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.apple.com.cn" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.icloud.com.cn" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  del(.dns.fallback, .dns."fallback-filter")
 ' "$target"
 

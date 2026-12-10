@@ -73,10 +73,36 @@ if [ -f "$base/dns-split.enabled" ]; then
 fi
 # Otherwise DNS policy and upstreams follow the subscription.
 if [ "$("$base/yq" '.dns.enable' "$target")" = true ]; then
-    "$base/yq" -i '.dns.listen = "127.0.0.1:1053"' "$target"
+    "$base/yq" -i '.dns.listen = ":1053"' "$target"
 else
     "$base/yq" -i '.tun."dns-hijack" = []' "$target"
 fi
+
+# Kernel-level China IP bypass: exclude mainland China IPv4/IPv6 CIDRs from TUN
+# and auto-redirect so domestic TCP/UDP/QUIC traffic forwards natively in kernel
+# (Qualcomm IPA hardware offload) instead of copying through userspace Mihomo.
+CN_IP_SET=""
+for rp in ChinaIP cn_ip CNIP; do
+    if "$base/yq" -e '."rule-providers"."'"$rp"'".behavior == "ipcidr"' "$target" >/dev/null 2>&1; then
+        CN_IP_SET="$rp"
+        break
+    fi
+done
+if [ -z "$CN_IP_SET" ]; then
+    for cand in "$base/ruleset/tpl-666-ChinaIP.mrs" "$base/ruleset/tpl-mcx-cn-ip.mrs"; do
+        if [ -s "$cand" ]; then
+            export CN_IP_PATH="$cand"
+            "$base/yq" -i '."rule-providers"."u60-cn-ip" = {"type":"file","behavior":"ipcidr","format":"mrs","path":strenv(CN_IP_PATH)}' "$target"
+            CN_IP_SET="u60-cn-ip"
+            break
+        fi
+    done
+fi
+if [ -n "$CN_IP_SET" ]; then
+    export CN_IP_SET
+    "$base/yq" -i '.tun."route-exclude-address-set" = [strenv(CN_IP_SET)]' "$target"
+fi
+
 if [ -f "$base/transparent.disabled" ]; then
     "$base/yq" -i '.tun.enable = false' "$target"
 fi
