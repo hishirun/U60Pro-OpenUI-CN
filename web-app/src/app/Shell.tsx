@@ -1,17 +1,18 @@
 /* eslint-disable react-refresh/only-export-components */
 import { Suspense, useEffect, type ReactNode } from 'react'
 import { AlertBanner } from './AlertBanner'
-import { IGauge, IGlobe, IHome, ISim, ISignal, IMoon, ISun } from '../icons'
+import { IDualSim, IGauge, IGlobe, IHome, ISim, ISignal, IMoon, ISun } from '../icons'
 import { Mark } from '../ui/Mark'
 import { Spinner } from '../ui/primitives'
 
-export type Group = 'home' | 'signal' | 'network' | 'modem' | 'clash' | 'system'
+export type Group = 'home' | 'signal' | 'network' | 'modem' | 'identity' | 'clash' | 'system'
 
 export const NAV: { id: Group; label: string; icon: (p: { size?: number; className?: string }) => ReactNode }[] = [
   { id: 'home', label: "首页", icon: (p) => <IHome {...p} /> },
   { id: 'signal', label: "信号", icon: (p) => <ISignal {...p} /> },
   { id: 'network', label: "网络", icon: (p) => <IGlobe {...p} /> },
   { id: 'modem', label: "移动网络", icon: (p) => <ISim {...p} /> },
+  { id: 'identity', label: "双卡标识", icon: (p) => <IDualSim {...p} /> },
   { id: 'clash', label: 'Clash', icon: (p) => <IGlobe {...p} /> },
   { id: 'system', label: "系统", icon: (p) => <IGauge {...p} /> },
 ]
@@ -22,6 +23,7 @@ const GROUP_TITLES: Record<Group, string> = {
   signal: "信号",
   network: "网络",
   modem: "移动网络",
+  identity: "双卡与设备标识",
   system: "系统",
 }
 
@@ -134,7 +136,7 @@ export default function Shell({
                 <button
                   key={item.id}
                   onClick={() => onNavigate(item.id)}
-                  className={`focus-inset -mt-px flex min-h-11 min-w-11 flex-1 flex-col items-center gap-0.5 border-t-2 pb-1.5 pt-2 text-caption font-semibold transition-colors ${
+                  className={`focus-inset -mt-px flex min-h-11 min-w-0 flex-1 flex-col items-center gap-0.5 border-t-2 px-0.5 pb-1.5 pt-2 text-[10px] font-semibold whitespace-nowrap transition-colors sm:text-caption ${
                     active ? 'border-accent text-ink [&>svg]:text-accent' : 'border-transparent text-ink3 hover:text-ink2'
                   }`}
                   aria-current={active ? 'page' : undefined}

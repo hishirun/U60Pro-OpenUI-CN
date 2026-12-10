@@ -6,6 +6,7 @@
 | 组件 | 源码 | 目标路径 |
 |---|---|---|
 | 首页指标 | `scripts/device/home-qci.cgi` | dashboard `cgi-bin/home-qci` |
+| 双卡与设备标识（纯只读） | `scripts/device/sim-identity.cgi` | dashboard `cgi-bin/sim-identity` |
 | Mihomo 扩展 | `scripts/device/mihomo-*.cgi`、`mihomo-profiles-lib.sh`、`mihomo-auto-update.sh`、`render-mihomo-config.sh`、`mihomo-templates/` | dashboard `cgi-bin/mihomo-*`（去掉 `.cgi`）、`/data/plugins/mihomo/`（`profiles-lib.sh`、`auto-update.sh`、`render-config.sh`、`templates/`） |
 | WireGuard API | `scripts/device/wireguard.cgi` | dashboard `cgi-bin/wireguard` |
 | 短信转发 API | `scripts/device/sms-forward.cgi` | dashboard `cgi-bin/sms-forward` |
@@ -152,3 +153,11 @@ MRS 数据及订阅由用户自行提供，仓库不包含私人节点或运行�
 每 60 秒检查一次；握手超过 180 秒未成功（或尚无握手），才通过 WAN 查询端点域名。
 DNS 返回有效且不同的 IPv4 时仅更新对应 peer 的 Endpoint，不重建接口或改写配置/密钥。
 DNS 失败或返回 Clash Fake-IP 时保留原地址。数字 IP 和 IPv6 字面量不做 DNS 恢复。
+
+## 双卡与设备标识（纯只读）
+
+侧边栏与移动端导航新增独立页面 **双卡标识**（`SimIdentityPage.tsx`），后端为 `scripts/device/sim-identity.cgi`（部署至面板 `cgi-bin/sim-identity`，权限 `755`）。
+
+- **严格只读鉴权**：仅允许 `GET` 请求并通过本地 agent Bearer Token 校验；仅读取原厂 `zwrt_zte_mdm.api`（`get_imei`、`get_imei2`、`get_sim_info`、`zte_get_current_slot_info`、`get_zwrt_common_info`、`get_modem_msn`）及 `zte_nwinfo_api` 只读信息，不执行任何基带 NV/EFS2 写入或飞行模式切换。
+- **信息总览与脱敏**：展示双卡槽状态、运营商 / UTF-16BE SPN 解码、ICCID / IMSI / PLMN、PIN 余次、IMEI 1/2 及设备硬件/固件版本，支持截图一键脱敏。
+- **纯本地离线研究工具**：页面内置浏览器端离线 Luhn 校验与高通 9 字节 NV550 BCD 编码对照预览，不向设备或基带发送任何字节。

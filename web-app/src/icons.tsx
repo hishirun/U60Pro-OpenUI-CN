@@ -300,3 +300,10 @@ export const IInbox = make(
     <path d="M3.5 13.5h5l1.5 2.5h4l1.5-2.5h5V19h-17v-5.5Z" />
   </>,
 )
+export const IDualSim = make(
+  <>
+    <path d="M4.5 4.5h6l3 3v12h-9v-15Z" />
+    <path d="M13.5 7.5h4l2 2v10h-6" />
+    <rect x={6.8} y={11.5} width={4.4} height={4.5} rx={0.8} />
+  </>,
+)
