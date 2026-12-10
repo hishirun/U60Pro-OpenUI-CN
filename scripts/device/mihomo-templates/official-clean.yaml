@@ -3,14 +3,19 @@
 
 sniffer:
   enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: false
   sniff:
     HTTP:
       ports: [80, 8080-8880]
-      override-destination: true
+      override-destination: false
     TLS:
       ports: [443, 8443]
+      override-destination: false
     QUIC:
       ports: [443, 8443]
+      override-destination: false
   skip-domain:
     - "Mijia Cloud"
     - "+.push.apple.com"
@@ -308,6 +313,14 @@ rules:
   - RULE-SET,google_domain,Google
   - RULE-SET,telegram_domain,Telegram
   - RULE-SET,netflix_domain,Netflix
+  - DOMAIN-SUFFIX,alipayobjects.com,国内直连
+  - DOMAIN-SUFFIX,alicdn.com,国内直连
+  - DOMAIN-SUFFIX,tbcache.com,国内直连
+  - DOMAIN-SUFFIX,360buyimg.com,国内直连
+  - DOMAIN-SUFFIX,jd.com,国内直连
+  - DOMAIN-SUFFIX,taobao.com,国内直连
+  - DOMAIN-SUFFIX,tmall.com,国内直连
+  - DOMAIN-SUFFIX,mmstat.com,国内直连
   - RULE-SET,cn_domain,国内直连
   - RULE-SET,geolocation-!cn,节点选择
   - RULE-SET,google_ip,Google,no-resolve

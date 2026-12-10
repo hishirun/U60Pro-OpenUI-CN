@@ -119,6 +119,7 @@ GB 按原厂 1024³ 字节换算；不改月重置日。回读失败恢复之前
 - **内置模板自动转换**：内置 5 套预设（原样保留 + 4 套基于 [HenryChiao/MIHOMO_YAMLS](https://github.com/HenryChiao/MIHOMO_YAMLS) 与 MetaCubeX 官方规则集的 `.mrs` 轻量方案），保存或刷新时自动合并订阅节点并通过 `mihomo -t` 校验。
 - **定时自动更新**：每个配置可独立设置自动更新周期（6h/12h/24h/72h/168h），设备端可按需通过 cron（如每小时执行 `/bin/sh /data/plugins/mihomo/auto-update.sh`）触发后台刷新。
 - **多接口面板连接**：`mihomo-connect` 校验 `SERVER_ADDR` 属于本机任意网卡 IPv4（LAN / WireGuard / Tailscale 等），避免通过隧道访问时出现面板地址不匹配。
+- **高并发与直连体验优化**：`mihomo-forwarding.sh` 在 TUN 启用时仅对 `br-lan` 的 DNAT 重定向 TCP 流量免除 `INPUT` 链 `syn_flood`（25/s）限速（公网侧防护保持不变）；`render-mihomo-config.sh` 采用 `tun.stack: mixed`、`mtu: 1400` 及 `sniffer.override-destination: false`，配合 `apply-mihomo-dns.sh` 的 ARC 缓存与模板国内规则集直连 DNS 策略，避免京东、淘宝等高并发国内 App 卡顿或二次解析失败。
 
 ## 可选 Mihomo DNS 分流
 
