@@ -123,15 +123,53 @@ function makeIdentityPayload(over: Record<string, unknown> = {}) {
   }
 }
 
-async function openIdentityPage(page: import('@playwright/test').Page) {
+async function openIdentityPage(page: import('@playwright/test').Page, acceptWarning = true) {
   await openApp(page)
   await page
     .getByRole('navigation', { name: '主导航' })
     .getByRole('button', { name: '双卡标识', exact: true })
     .filter({ visible: true })
     .click()
-  await expect(page.getByRole('heading', { name: '双卡与设备标识' })).toBeVisible()
+  const warning = page.getByTestId('identity-entry-warning')
+  await expect(warning).toBeVisible()
+  if (acceptWarning) {
+    await warning.getByRole('button', { name: '我已知晓风险，确认查看' }).click()
+    await expect(warning).toBeHidden()
+    await expect(page.getByRole('heading', { name: '双卡与设备标识' })).toBeVisible()
+  }
 }
+
+test('Initial risk warning dialog gates Dual-SIM page until confirmed and supports Cancel back to home', async ({
+  page,
+  agent,
+}) => {
+  agent.on('GET', '/cgi-bin/sim-identity', { data: makeIdentityPayload() })
+  await openIdentityPage(page, false)
+
+  const warning = page.getByTestId('identity-entry-warning')
+  await expect(warning).toContainText('进入双卡标识与 IMEI 工作台前请确认风险')
+  await expect(page.getByTestId('imei-workbench')).toHaveCount(0)
+  await expect(page.getByTestId('backup-panel')).toHaveCount(0)
+  expect(agent.requests({ path: '/cgi-bin/sim-identity' })).toHaveLength(0)
+
+  // Cancel returns to Home without fetching or exposing Dual-SIM page
+  await warning.getByRole('button', { name: '取消并返回首页' }).click()
+  await expect(warning).toBeHidden()
+  await expect(page.getByTestId('home-rsrp')).toBeVisible()
+  expect(agent.requests({ path: '/cgi-bin/sim-identity' })).toHaveLength(0)
+
+  // Re-opening still requires explicit confirmation, then reveals the workbench
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: '双卡标识', exact: true })
+    .filter({ visible: true })
+    .click()
+  await expect(warning).toBeVisible()
+  await warning.getByRole('button', { name: '我已知晓风险，确认查看' }).click()
+  await expect(warning).toBeHidden()
+  await expect(page.getByRole('heading', { name: '双卡与设备标识' })).toBeVisible()
+  await expect(page.getByTestId('imei-workbench')).toBeVisible()
+})
 
 test('Read, dual-SIM NV550 comparison, runtime health badges, and privacy masking with zero mutations', async ({
   page,
@@ -616,57 +654,120 @@ test('Legacy-locked binary blocks write and stale post-reboot state unblocks cro
   await expect(page.getByRole('button', { name: '应用并重启' })).toBeEnabled()
 })
 
-for (const width of [320, 375]) {
-  test(`SimIdentityPage and 7-tab bottom navigation fit ${width}px mobile width cleanly`, async ({
-    page,
-    agent,
-  }) => {
-    agent.on('GET', '/cgi-bin/sim-identity', {
-      data: makeIdentityPayload({
-        pending_write: {
-          exists: true,
-          pending_reboot: true,
-          rebooted: false,
-          current_boot_id: 'boot-id-1111',
-          slot: 1,
-          imei: SYNTH_NEW_IMEI_1,
-          target: '/nvm/num/550',
-          verified: true,
-          synced: true,
-          written_at: '2026-12-10 18:10:00',
+test.describe('Mobile coarse-pointer layout fit', () => {
+  test.use({ hasTouch: true })
+
+  for (const width of [320, 375, 390]) {
+    test(`SimIdentityPage warning dialog, full cards, open CLI details, and 7-tab nav fit ${width}px touch mobile width`, async ({
+      page,
+      agent,
+    }) => {
+      await page.setViewportSize({ width, height: 844 })
+      agent.on('GET', '/cgi-bin/sim-identity', {
+        data: makeIdentityPayload({
+          device: {
+            manufacturer: 'ZTE',
+            market_name: 'U60 Pro',
+            model: 'MU5250',
+            hardware_version: 'MU5250_HW1.0',
+            inner_version: 'BD_CNMU5250V1.0.0B31_LONG_BUILD_TAG_CHECK',
+            integrate_version: 'CN_ZTE_MU5250V1.0.0B31_INTEGRATION_STRING',
+            build_date: 'Jun 04 2026 07:05:30 CST',
+            modem_msn: '100000000001',
+            wlan_mac: '02:00:5E:00:00:01',
+          },
+          pending_write: {
+            exists: true,
+            pending_reboot: true,
+            rebooted: false,
+            current_boot_id: 'boot-id-1111',
+            slot: 1,
+            imei: SYNTH_NEW_IMEI_1,
+            target: '/nvm/num/550',
+            verified: true,
+            synced: true,
+            written_at: '2026-12-10 18:10:00',
+          },
+        }),
+      })
+      agent.on('POST', '/cgi-bin/sim-identity', {
+        data: {
+          action: 'simulate',
+          simulation: {
+            ok: true,
+            dry_run: true,
+            slot: 1,
+            imei: SYNTH_NEW_IMEI_1,
+            par: '0x08,0x8A,0x66,0x00,0x05,0x07,0x08,0x94,0x83',
+            target: '/nvm/num/550',
+            ini_preview: '[NV_SYS1]\nset=1\ntype=2\nnvcode=550\nlen=9\npar=0x08,0x8A,0x66,0x00,0x05,0x07,0x08,0x94,0x83',
+          },
         },
-      }),
-    })
-    await page.setViewportSize({ width, height: 844 })
-    await openIdentityPage(page)
+      })
 
-    await page.getByLabel('目标 15 位 IMEI').fill(SYNTH_NEW_IMEI_1)
-    await expect(page.getByTestId('local-bcd-preview')).toBeVisible()
-
-    const overflow = await page.evaluate(() => {
-      const main = document.querySelector('main')!
-      const nav = document.querySelector('nav.fixed')!
-      const navBtns = Array.from(nav.querySelectorAll('button')).map((b) => ({
-        label: b.textContent?.trim() ?? '',
-        scroll: b.scrollWidth,
-        client: b.clientWidth,
+      await openIdentityPage(page, false)
+      const warning = page.getByTestId('identity-entry-warning')
+      const warningBox = await warning.evaluate((el) => ({
+        right: el.getBoundingClientRect().right,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        docScroll: document.documentElement.scrollWidth,
+        winInner: window.innerWidth,
       }))
-      return {
-        mainScroll: main.scrollWidth,
-        mainClient: main.clientWidth,
-        navScroll: nav.scrollWidth,
-        navClient: nav.clientWidth,
-        navBtns,
+      expect(warningBox.right).toBeLessThanOrEqual(width + 0.5)
+      expect(warningBox.scrollWidth).toBeLessThanOrEqual(warningBox.clientWidth)
+      expect(warningBox.docScroll).toBeLessThanOrEqual(warningBox.winInner)
+
+      await warning.getByRole('button', { name: '我已知晓风险，确认查看' }).click()
+      await expect(page.getByRole('heading', { name: '双卡与设备标识' })).toBeVisible()
+
+      await page.getByLabel('目标 15 位 IMEI').fill(SYNTH_NEW_IMEI_1)
+      await expect(page.getByTestId('local-bcd-preview')).toBeVisible()
+      await page.getByRole('button', { name: '服务端仿真 (simulate)' }).click()
+      await expect(page.getByTestId('server-simulation-result')).toBeVisible()
+
+      // Expand offline CLI details so long <pre> commands are measured as well
+      await page.locator('details summary').click()
+      await expect(page.locator('details pre').first()).toBeVisible()
+
+      const overflow = await page.evaluate(() => {
+        const main = document.querySelector('main')!
+        const nav = document.querySelector('nav.fixed')!
+        const bounds = main.getBoundingClientRect()
+        const wide = Array.from(main.querySelectorAll('*'))
+          .filter((n) => {
+            const r = n.getBoundingClientRect()
+            return r.width > 0 && r.right > bounds.right + 1
+          })
+          .slice(0, 10)
+          .map((n) => `${n.tagName}.${n.className}: ${n.textContent?.slice(0, 45)}`)
+        const navBtns = Array.from(nav.querySelectorAll('button')).map((b) => ({
+          label: b.textContent?.trim() ?? '',
+          scroll: b.scrollWidth,
+          client: b.clientWidth,
+        }))
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          winInner: window.innerWidth,
+          mainScroll: main.scrollWidth,
+          mainClient: main.clientWidth,
+          wide,
+          navScroll: nav.scrollWidth,
+          navClient: nav.clientWidth,
+          navBtns,
+        }
+      })
+      expect(overflow.docScroll).toBeLessThanOrEqual(overflow.winInner)
+      expect(overflow.mainScroll).toBeLessThanOrEqual(overflow.mainClient)
+      expect(overflow.wide).toEqual([])
+      expect(overflow.navScroll).toBeLessThanOrEqual(overflow.navClient)
+      expect(overflow.navBtns).toHaveLength(7)
+      for (const btn of overflow.navBtns) {
+        expect(btn.scroll, `bottom nav button "${btn.label}" at ${width}px`).toBeLessThanOrEqual(btn.client)
       }
     })
-    expect(overflow.mainScroll).toBeLessThanOrEqual(overflow.mainClient)
-    expect(overflow.navScroll).toBeLessThanOrEqual(overflow.navClient)
-    expect(overflow.navBtns).toHaveLength(7)
-    for (const btn of overflow.navBtns) {
-      expect(btn.scroll, `bottom nav button "${btn.label}" at ${width}px`).toBeLessThanOrEqual(btn.client)
-    }
-  })
-}
+  }
+})
 
 test('Double-clicking backup or write confirm fires only one POST, and uninstalled binary disables write', async ({
   page,

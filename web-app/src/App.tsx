@@ -69,7 +69,7 @@ export default function App() {
           {group === 'signal' && <SignalGroup />}
           {group === 'network' && <NetworkGroup />}
           {group === 'modem' && <ModemGroup />}
-          {group === 'identity' && <SimIdentityPage />}
+          {group === 'identity' && <SimIdentityPage onCancel={() => setGroup('home')} />}
           {group === 'system' && (
             <SystemGroup
               onLogout={() => {

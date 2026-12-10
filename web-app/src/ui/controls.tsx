@@ -34,6 +34,7 @@ export function Button({
   variant = 'subtle',
   size = 'md',
   loading = false,
+  wrap = false,
   className = '',
   children,
   disabled,
@@ -42,11 +43,21 @@ export function Button({
   variant?: ButtonVariant
   size?: 'sm' | 'md'
   loading?: boolean
+  wrap?: boolean
 }) {
-  const sizing = size === 'sm' ? 'h-8 px-3 text-meta' : 'h-9 px-3.5 text-body'
+  const sizing =
+    size === 'sm'
+      ? wrap
+        ? 'min-h-8 px-3 py-1.5 text-meta'
+        : 'h-8 px-3 text-meta'
+      : wrap
+        ? 'min-h-9 px-3.5 py-1.5 text-body'
+        : 'h-9 px-3.5 text-body'
   return (
     <button
-      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-ctl font-semibold transition-[background-color,border-color,filter,opacity] coarse:min-h-11 coarse:min-w-11 disabled:pointer-events-none disabled:opacity-45 ${sizing} ${BUTTON_VARIANTS[variant]} ${className}`}
+      className={`inline-flex max-w-full items-center justify-center gap-1.5 rounded-ctl font-semibold transition-[background-color,border-color,filter,opacity] coarse:min-h-11 coarse:min-w-11 disabled:pointer-events-none disabled:opacity-45 ${
+        wrap ? 'whitespace-normal break-words text-center leading-snug' : 'whitespace-nowrap'
+      } ${sizing} ${BUTTON_VARIANTS[variant]} ${className}`}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       {...props}
@@ -153,7 +164,7 @@ export function ToggleChip({
 // No `outline-none`: keyboard focus uses the global 2 px accent ring (design.md § Focus). The border
 // change on focus is a secondary cue only.
 const CONTROL_CLS =
-  'h-9 w-full rounded-ctl border border-line/15 bg-surface px-3 text-body text-ink transition-colors placeholder:text-ink3 focus:border-accent disabled:opacity-50'
+  'h-9 w-full min-w-0 max-w-full rounded-ctl border border-line/15 bg-surface px-3 text-body text-ink transition-colors placeholder:text-ink3 focus:border-accent disabled:opacity-50'
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   const { className = '', ...rest } = props
@@ -163,8 +174,8 @@ export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
   const { className = '', ...rest } = props
   return (
-    <span className="relative block w-full">
-      <select className={`${CONTROL_CLS} appearance-none pr-8 ${className}`} {...rest} />
+    <span className="relative block w-full min-w-0 max-w-full">
+      <select className={`${CONTROL_CLS} appearance-none truncate pr-8 ${className}`} {...rest} />
       <IChevronDown
         size={14}
         className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink3"

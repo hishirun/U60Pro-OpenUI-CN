@@ -157,7 +157,7 @@ DNS 失败或返回 Clash Fake-IP 时保留原地址。数字 IP 和 IPv6 字面
 
 ## 双卡与设备标识及无解锁码 IMEI 管理
 
-侧边栏与移动端导航提供独立页面 **双卡标识**（`SimIdentityPage.tsx`），后端 CGI 为 `scripts/device/sim-identity.cgi`（部署至面板 `cgi-bin/sim-identity`，权限 `755`），并配套可审计的无解锁码双卡 `u60-imei` 源码与部署包（`scripts/device/u60-imei/`，详见 [u60-imei 说明](../scripts/device/u60-imei/README.zh-CN.md)）。
+侧边栏与移动端导航提供独立页面 **双卡标识**（`SimIdentityPage.tsx`），进入页面前先弹出高风险操作提示窗口并需手动确认（未确认前不请求或展示任何敏感标识与写入工作台，支持取消返回首页；全页与弹窗按 320px/375px/390px 移动端窄屏零横向溢出适配）；后端 CGI 为 `scripts/device/sim-identity.cgi`（部署至面板 `cgi-bin/sim-identity`，权限 `755`），并配套可审计的无解锁码双卡 `u60-imei` 源码与部署包（`scripts/device/u60-imei/`，详见 [u60-imei 说明](../scripts/device/u60-imei/README.zh-CN.md)）。
 
 - **仓库发布边界**：公共仓库仅包含 `u60-imei-stock.c`、`check_env.sh`、`install_u60_imei.sh`、`SHA256SUMS.txt` 与说明文档；不包含编译产物、高通专有共享库（`libdiag.so*`、`libc.so`）或旧版受限二进制。已验证无解锁码双卡发行版二进制 SHA-256 为 `31ba70fb4b96320f110e99e2da9157653e61b05cf806ca95e8cd1839c2015a61`。
 - **严格鉴权与防注入门控**：

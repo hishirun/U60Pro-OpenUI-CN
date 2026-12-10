@@ -188,7 +188,8 @@ function nvTargetPath(slot: 1 | 2): string {
   return slot === 1 ? '/nvm/num/550' : '/nvm/context1/550'
 }
 
-export default function SimIdentityPage() {
+export default function SimIdentityPage({ onCancel }: { onCancel?: () => void } = {}) {
+  const [entryConfirmed, setEntryConfirmed] = useState(false)
   const [data, setData] = useState<SimIdentityPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -219,8 +220,18 @@ export default function SimIdentityPage() {
   }, [])
 
   useEffect(() => {
+    if (!entryConfirmed) return
     void fetchIdentity(false)
-  }, [fetchIdentity])
+  }, [entryConfirmed, fetchIdentity])
+
+  useEffect(() => {
+    if (entryConfirmed || !onCancel) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [entryConfirmed, onCancel])
 
   const copyText = useCallback(async (key: string, text: string) => {
     if (!text) return
@@ -529,14 +540,64 @@ export default function SimIdentityPage() {
     return ''
   }, [isLegacyLocked, pendingOtherSlot, pendingWrite?.slot, targetSlot, targetValidation.ok, u60, writeReady])
 
+  if (!entryConfirmed) {
+    return (
+      <div className="min-w-0 w-full max-w-full py-6">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-scrim/60 p-3 backdrop-blur-[2px] sm:p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="identity-warning-title"
+            data-testid="identity-entry-warning"
+            className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg min-w-0 overflow-y-auto rounded-panel border border-danger/35 bg-surface p-4 shadow-xl sm:p-5"
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Chip tone="danger" wrap>高风险基带操作 · 进入前确认</Chip>
+                <span className="label text-ink3">DUAL-SIM &amp; NVEFS</span>
+              </div>
+              <h2 id="identity-warning-title" className="font-display text-lg font-semibold text-ink">
+                进入双卡标识与 IMEI 工作台前请确认风险
+              </h2>
+              <p className="break-words text-body text-ink2">
+                该页面支持读取设备 <strong className="text-ink">IMEI / ICCID / IMSI</strong>、执行三分区备份以及直接写入基带{' '}
+                <span className="break-all font-mono text-ink">/nvefs/nvconfig.ini</span>。在点击下方确认按钮之前，不会加载或显示页面内容。
+              </p>
+              <div className="space-y-1.5 rounded-ctl border border-warn/30 bg-warn/10 p-3 text-meta text-ink2">
+                <p className="font-semibold text-warn">请仔细阅读以下安全与合规须知：</p>
+                <ul className="list-disc space-y-1 pl-4">
+                  <li>修改 IMEI 等基带标识仅限个人自用设备维修恢复及合法合规测试，切勿用于非法用途。</li>
+                  <li>写入 NVEFS 可能导致蜂窝网络断连或基带异常；写入前务必先完成三分区（modemst1 / modemst2 / fsg）备份。</li>
+                  <li>建议操作前先拔出 SIM 卡或开启飞行模式，并在写入后重启设备使配置生效。</li>
+                </ul>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line/10 pt-3">
+                {onCancel && (
+                  <Button size="md" variant="outline" wrap onClick={onCancel}>
+                    取消并返回首页
+                  </Button>
+                )}
+                <Button size="md" variant="danger" wrap autoFocus onClick={() => setEntryConfirmed(true)}>
+                  我已知晓风险，确认查看
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (loading && !data) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-44" />
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <Skeleton className="h-56" />
-          <Skeleton className="h-56" />
+      <div className="min-w-0 w-full max-w-full space-y-4">
+        <Skeleton className="h-8 w-56 max-w-full" />
+        <Skeleton className="h-44 w-full" />
+        <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2 [&>*]:min-w-0">
+          <Skeleton className="h-56 w-full" />
+          <Skeleton className="h-56 w-full" />
         </div>
       </div>
     )
@@ -547,16 +608,17 @@ export default function SimIdentityPage() {
   const isBusy = busyAction !== null
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+    <div className="min-w-0 w-full max-w-full space-y-4">
+      <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 max-w-full">
           <p className="label">DUAL-SIM &amp; IMEI WORKBENCH</p>
           <h1 className="font-display text-2xl font-semibold tracking-[-0.015em] text-ink">双卡与设备标识</h1>
-          <p className="mt-0.5 text-body text-ink2">
-            读取双卡槽与 NV550 硬件标识，支持基带三分区备份、dry-run 仿真校验与免解锁码写入 `/nvefs/nvconfig.ini`。
+          <p className="mt-0.5 break-words text-body text-ink2">
+            读取双卡槽与 NV550 硬件标识，支持基带三分区备份、dry-run 仿真校验与免解锁码写入{' '}
+            <span className="break-all font-mono">/nvefs/nvconfig.ini</span>。
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {hasPendingReboot && pendingWrite?.slot ? (
             <Chip tone="warn">待重启生效 · 卡槽 {pendingWrite.slot}</Chip>
           ) : writeReady ? (
@@ -581,7 +643,7 @@ export default function SimIdentityPage() {
 
       {/* Post-Write Pending Reboot Banner & One-Click Reboot */}
       {hasPendingReboot && pendingWrite?.slot && (
-        <div data-testid="pending-reboot-banner">
+        <div className="min-w-0" data-testid="pending-reboot-banner">
           <InlineStatus
             kind="warn"
             action={{
@@ -590,14 +652,14 @@ export default function SimIdentityPage() {
               loading: busyAction === 'reboot',
             }}
           >
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1 break-words">
               <p className="font-semibold text-ink">
                 已写入卡槽 {pendingWrite.slot} 的 NV550 配置（{showId(pendingWrite.imei, 4, 4)}，
-                {pendingWrite.target || nvTargetPath(pendingWrite.slot)}）并完成逐字节回读校验
+                <span className="break-all">{pendingWrite.target || nvTargetPath(pendingWrite.slot)}</span>）并完成逐字节回读校验
                 {pendingWrite.synced ? '与 EFS2 刷盘' : ''}，当前基带尚未重启，重启设备后生效。
               </p>
               <p className="text-meta text-ink2">
-                由于 /nvefs/nvconfig.ini 写入时会截断重写文件，请先重启当前设备后再修改另一个卡槽。
+                由于 <span className="break-all font-mono">/nvefs/nvconfig.ini</span> 写入时会截断重写文件，请先重启当前设备后再修改另一个卡槽。
                 {pendingWrite.written_at ? ` · 写入时间：${formatTimestamp(pendingWrite.written_at)}` : ''}
               </p>
             </div>
@@ -614,10 +676,10 @@ export default function SimIdentityPage() {
       )}
 
       {/* Graphite Readout Band — Dual IMEI & Active Slot summary */}
-      <section className="band overflow-hidden rounded-panel border border-line/10" aria-label="双卡 IMEI 总览">
-        <div className="grid grid-cols-1 gap-px bg-line/10 lg:grid-cols-3">
+      <section className="band min-w-0 overflow-hidden rounded-panel border border-line/10" aria-label="双卡 IMEI 总览">
+        <div className="grid min-w-0 grid-cols-1 gap-px bg-line/10 lg:grid-cols-3 [&>*]:min-w-0">
           <div className="min-w-0 bg-band p-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="label">IMEI 1 · 卡槽 1</p>
               <Chip tone={imei1Check.ok ? 'ok' : 'warn'}>
                 {data?.imei1 ? (imei1Check.ok ? 'Luhn 有效' : '校验异常') : '未读取'}
@@ -626,8 +688,8 @@ export default function SimIdentityPage() {
             <p className="tnum mt-2 break-all font-mono text-xl font-semibold tracking-wide text-ink">
               {showId(data?.imei1 ?? '', 4, 4)}
             </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-caption text-ink3">[NV_SYS1] /nvm/num/550</span>
+            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 break-all font-mono text-caption text-ink3">[NV_SYS1] /nvm/num/550</span>
               {data?.imei1 && (
                 <button
                   type="button"
@@ -641,7 +703,7 @@ export default function SimIdentityPage() {
           </div>
 
           <div className="min-w-0 bg-band p-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="label">IMEI 2 · 卡槽 2</p>
               <Chip tone={imei2Check.ok ? 'ok' : 'warn'}>
                 {data?.imei2 ? (imei2Check.ok ? 'Luhn 有效' : '校验异常') : '未读取'}
@@ -650,8 +712,8 @@ export default function SimIdentityPage() {
             <p className="tnum mt-2 break-all font-mono text-xl font-semibold tracking-wide text-ink">
               {showId(data?.imei2 ?? '', 4, 4)}
             </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-caption text-ink3">[NV_EFS0] /nvm/context1/550</span>
+            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 break-all font-mono text-caption text-ink3">[NV_EFS0] /nvm/context1/550</span>
               {data?.imei2 && (
                 <button
                   type="button"
@@ -665,7 +727,7 @@ export default function SimIdentityPage() {
           </div>
 
           <div className="min-w-0 bg-band p-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="label">当前活跃卡槽</p>
               <Chip tone={data?.support_dual_sim ? 'nr' : 'default'}>
                 {data?.support_dual_sim ? '硬件支持双卡' : '单卡模式'}
@@ -674,9 +736,9 @@ export default function SimIdentityPage() {
             <p className="mt-2 font-display text-xl font-semibold text-ink">
               {data?.active_slot ? `卡槽 ${data.active_slot}` : '未知'}
             </p>
-            <div className="mt-3 space-y-1 font-mono text-caption text-ink2">
-              <p className="truncate">在用 IMEI：{showId(data?.active_imei ?? '', 4, 4)}</p>
-              <p className="text-ink3">
+            <div className="mt-3 min-w-0 space-y-1 font-mono text-caption text-ink2">
+              <p className="break-all">在用 IMEI：{showId(data?.active_imei ?? '', 4, 4)}</p>
+              <p className="break-words text-ink3">
                 原始索引：{data?.active_slot_raw ? data.active_slot_raw : '—'} · IMEISV：{data?.imei_sv || '—'}
               </p>
             </div>
@@ -685,7 +747,7 @@ export default function SimIdentityPage() {
       </section>
 
       {/* Dual SIM slot cards */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2 [&>*]:min-w-0">
         {[slot1, slot2].map((slot, idx) => {
           const slotNum = slot?.slot ?? (idx === 0 ? 1 : 2)
           const simState = formatSimState(slot?.state ?? '')
@@ -696,7 +758,7 @@ export default function SimIdentityPage() {
               key={slotNum}
               title={`卡槽 ${slotNum}${slotNum === 1 ? '（主卡槽）' : '（副卡槽）'}`}
               action={
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {slot?.active && <Chip tone="accent">当前活跃</Chip>}
                   <Chip tone={simState.present ? 'ok' : 'default'}>
                     {simState.present ? '在位' : '未插卡'}
@@ -704,25 +766,27 @@ export default function SimIdentityPage() {
                 </div>
               }
             >
-              <div className="space-y-1.5">
-                <Row label="SIM 状态" value={simState.label} mono />
-                <Row label="配置激活状态" value={slot?.provisioned ? '已激活 (provision=1)' : '未激活 (provision=0)'} />
+              <div className="min-w-0 space-y-1.5">
+                <Row label="SIM 状态" value={simState.label} mono wrap />
+                <Row label="配置激活状态" value={slot?.provisioned ? '已激活 (provision=1)' : '未激活 (provision=0)'} wrap />
                 <Row
                   label="运营商 / SPN"
                   value={
                     [slot?.operator, spnDecoded].filter(Boolean).join(' · ') ||
                     (slot?.active ? data?.network?.provider || '—' : '—')
                   }
+                  wrap
                 />
                 <Row label="MCC / MNC" value={plmn} mono />
                 <Row label="ICCID" value={showId(slot?.iccid ?? '', 6, 4)} mono wrap />
                 <Row label="IMSI" value={showId(slot?.imsi ?? '', 5, 4)} mono wrap />
-                {slot?.msisdn && <Row label="本机号码" value={showId(slot.msisdn, 4, 4)} mono />}
+                {slot?.msisdn && <Row label="本机号码" value={showId(slot.msisdn, 4, 4)} mono wrap />}
                 <Row
                   label="PIN 状态与余次"
                   value={`${formatPinStatus(slot?.pin_status ?? '')}${
                     slot?.pin_retries ? ` · PIN ${slot.pin_retries} / PUK ${slot.puk_retries || '0'}` : ''
                   }`}
+                  wrap
                 />
               </div>
             </Card>
@@ -732,18 +796,19 @@ export default function SimIdentityPage() {
 
       {/* Hardware & Firmware Identity */}
       <Card title="硬件与基带固件信息">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-1.5 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-1.5 lg:grid-cols-2 [&>*]:min-w-0">
           <Row
             label="设备型号"
             value={[data?.device.manufacturer, data?.device.market_name, data?.device.model].filter(Boolean).join(' · ') || '—'}
+            wrap
           />
-          <Row label="硬件版本" value={data?.device.hardware_version || '—'} mono />
+          <Row label="硬件版本" value={data?.device.hardware_version || '—'} mono wrap />
           <Row label="内部固件版本" value={data?.device.inner_version || '—'} mono wrap />
           <Row label="集成版本" value={data?.device.integrate_version || '—'} mono wrap />
-          <Row label="编译时间" value={data?.device.build_date || '—'} mono />
-          <Row label="Modem MSN" value={showId(data?.device.modem_msn ?? '', 4, 4)} mono />
-          <Row label="WLAN MAC" value={showId(data?.device.wlan_mac ?? '', 5, 5)} mono />
-          <Row label="基带主状态" value={data?.modem_main_state || '—'} mono />
+          <Row label="编译时间" value={data?.device.build_date || '—'} mono wrap />
+          <Row label="Modem MSN" value={showId(data?.device.modem_msn ?? '', 4, 4)} mono wrap />
+          <Row label="WLAN MAC" value={showId(data?.device.wlan_mac ?? '', 5, 5)} mono wrap />
+          <Row label="基带主状态" value={data?.modem_main_state || '—'} mono wrap />
         </div>
       </Card>
 
@@ -812,11 +877,11 @@ export default function SimIdentityPage() {
           )}
 
           {/* Dual-SIM ubus vs NV550 DCI Readout Band */}
-          <div className="band overflow-hidden rounded-panel border border-line/10" aria-label="双卡 NV550 实时直读对照">
-            <div className="grid grid-cols-1 gap-px bg-line/10 lg:grid-cols-2">
+          <div className="band min-w-0 overflow-hidden rounded-panel border border-line/10" aria-label="双卡 NV550 实时直读对照">
+            <div className="grid min-w-0 grid-cols-1 gap-px bg-line/10 lg:grid-cols-2 [&>*]:min-w-0">
               <div className="min-w-0 bg-band p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="label">卡槽 1 NV550 · DCI 直读 (/nvm/num/550)</p>
+                  <p className="label min-w-0 break-words">卡槽 1 NV550 · DCI 直读 (/nvm/num/550)</p>
                   <Chip tone={u60?.nv550_imei ? (u60.nv550_match_imei1 ? 'ok' : 'warn') : 'default'}>
                     {u60?.nv550_imei ? (u60.nv550_match_imei1 ? '与 IMEI 1 一致' : '与 IMEI 1 不一致') : '未读取'}
                   </Chip>
@@ -827,8 +892,8 @@ export default function SimIdentityPage() {
                 >
                   DCI 直读：{u60?.nv550_imei ? showId(u60.nv550_imei, 4, 4) : '—'}
                 </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-caption text-ink3">ubus IMEI 1：{showId(data?.imei1 ?? '', 4, 4)}</span>
+                <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="min-w-0 break-all font-mono text-caption text-ink3">ubus IMEI 1：{showId(data?.imei1 ?? '', 4, 4)}</span>
                   {u60?.nv550_imei && (
                     <button
                       type="button"
@@ -843,7 +908,7 @@ export default function SimIdentityPage() {
 
               <div className="min-w-0 bg-band p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="label">卡槽 2 NV550 · DCI 直读 (/nvm/context1/550)</p>
+                  <p className="label min-w-0 break-words">卡槽 2 NV550 · DCI 直读 (/nvm/context1/550)</p>
                   <Chip tone={u60?.nv550_imei2 ? (u60.nv550_match_imei2 ? 'ok' : 'warn') : 'default'}>
                     {u60?.nv550_imei2 ? (u60.nv550_match_imei2 ? '与 IMEI 2 一致' : '与 IMEI 2 不一致') : '未读取'}
                   </Chip>
@@ -854,8 +919,8 @@ export default function SimIdentityPage() {
                 >
                   DCI 直读：{u60?.nv550_imei2 ? showId(u60.nv550_imei2, 4, 4) : '—'}
                 </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-caption text-ink3">ubus IMEI 2：{showId(data?.imei2 ?? '', 4, 4)}</span>
+                <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="min-w-0 break-all font-mono text-caption text-ink3">ubus IMEI 2：{showId(data?.imei2 ?? '', 4, 4)}</span>
                   {u60?.nv550_imei2 && (
                     <button
                       type="button"
@@ -892,14 +957,15 @@ export default function SimIdentityPage() {
             </InlineStatus>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-meta text-ink2">
-              备份保存至路由器闪存 <span className="font-mono text-ink">{backups?.dir || '/data/ufi-tools/imei/backups'}</span>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 flex-1 basis-52 break-words text-meta text-ink2">
+              备份保存至路由器闪存 <span className="break-all font-mono text-ink">{backups?.dir || '/data/ufi-tools/imei/backups'}</span>
               ，附带 SHA-256 校验文件（自动保留最新 {backups?.max_keep ?? 5} 份）。
             </p>
             <Button
               size="sm"
               variant="outline"
+              wrap
               loading={busyAction === 'backup'}
               disabled={isBusy}
               onClick={() => void handleBackup()}
@@ -909,7 +975,7 @@ export default function SimIdentityPage() {
           </div>
 
           {backups?.latest && (
-            <div className="space-y-1.5 rounded-panel border border-line/10 bg-surface2/50 p-3">
+            <div className="min-w-0 space-y-1.5 rounded-panel border border-line/10 bg-surface2/50 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label">最近一次备份记录</span>
                 <Chip tone={backups.latest.sha256_ok ? 'ok' : 'danger'}>
@@ -919,11 +985,11 @@ export default function SimIdentityPage() {
               <Row label="备份批次 / 时间" value={`${backups.latest.id} · ${formatTimestamp(backups.latest.created_at)}`} mono wrap />
               <Row label="总大小" value={formatBytes(backups.latest.total_bytes)} mono />
               {backups.latest.files && backups.latest.files.length > 0 && (
-                <div className="pt-1">
+                <div className="min-w-0 pt-1">
                   <p className="label mb-1">包含分区镜像</p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex min-w-0 flex-wrap gap-1.5">
                     {backups.latest.files.map((f) => (
-                      <Chip key={f.name} tone={f.sha256 ? 'ok' : 'default'}>
+                      <Chip key={f.name} tone={f.sha256 ? 'ok' : 'default'} wrap>
                         {f.name}
                         {f.size !== undefined ? ` (${formatBytes(f.size)})` : ''}
                       </Chip>
@@ -940,18 +1006,18 @@ export default function SimIdentityPage() {
       <Card
         title="IMEI 仿真与基带写入工作台"
         action={
-          <Chip tone={writeReady ? 'accent' : 'default'}>
+          <Chip tone={writeReady ? 'accent' : 'default'} wrap>
             {writeReady ? '支持服务端仿真与直接写入' : '仅本地计算 / 只读'}
           </Chip>
         }
       >
-        <div className="min-w-0 space-y-4" data-testid="imei-workbench">
+        <div className="min-w-0 max-w-full space-y-4" data-testid="imei-workbench">
           {actionError && (
             <InlineStatus kind="error">{actionError}</InlineStatus>
           )}
 
           {pendingOtherSlot && pendingWrite?.slot && (
-            <div data-testid="cross-slot-warning">
+            <div className="min-w-0" data-testid="cross-slot-warning">
               <InlineStatus
                 kind="warn"
                 action={{
@@ -960,7 +1026,9 @@ export default function SimIdentityPage() {
                   loading: busyAction === 'reboot',
                 }}
               >
-                当前启动周期已写入卡槽 {pendingWrite.slot} 的 /nvefs/nvconfig.ini 且尚未重启。EFS2 截断写入会覆盖之前的暂存配置，请先重启设备后再修改卡槽 {targetSlot}。
+                <span className="break-words">
+                  当前启动周期已写入卡槽 {pendingWrite.slot} 的 <span className="break-all font-mono">/nvefs/nvconfig.ini</span> 且尚未重启。EFS2 截断写入会覆盖之前的暂存配置，请先重启设备后再修改卡槽 {targetSlot}。
+                </span>
               </InlineStatus>
             </div>
           )}
@@ -972,23 +1040,25 @@ export default function SimIdentityPage() {
           )}
 
           {/* Slot & IMEI Input */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="目标卡槽">
-              <Select
-                aria-label="目标卡槽"
-                value={String(targetSlot)}
-                disabled={isBusy}
-                onChange={(e) => {
-                  const nextSlot: 1 | 2 = e.target.value === '2' ? 2 : 1
-                  setTargetSlot(nextSlot)
-                  setActionError('')
-                }}
-              >
-                <option value="1">卡槽 1 → [NV_SYS1] /nvm/num/550</option>
-                <option value="2">卡槽 2 → [NV_EFS0] /nvm/context1/550</option>
-              </Select>
-            </Field>
-            <div className="sm:col-span-2">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3 [&>*]:min-w-0">
+            <div className="min-w-0">
+              <Field label="目标卡槽">
+                <Select
+                  aria-label="目标卡槽"
+                  value={String(targetSlot)}
+                  disabled={isBusy}
+                  onChange={(e) => {
+                    const nextSlot: 1 | 2 = e.target.value === '2' ? 2 : 1
+                    setTargetSlot(nextSlot)
+                    setActionError('')
+                  }}
+                >
+                  <option value="1">卡槽 1 → [NV_SYS1] /nvm/num/550</option>
+                  <option value="2">卡槽 2 → [NV_EFS0] /nvm/context1/550</option>
+                </Select>
+              </Field>
+            </div>
+            <div className="min-w-0 sm:col-span-2">
               <Field
                 label="目标 15 位 IMEI"
                 hint={targetValidation.empty || targetValidation.ok ? targetValidation.text : undefined}
@@ -1012,20 +1082,21 @@ export default function SimIdentityPage() {
           </div>
 
           {/* Current selected slot comparison */}
-          <div className="rounded-panel border border-line/10 bg-surface2/50 p-3" data-testid="selected-slot-readout">
+          <div className="min-w-0 rounded-panel border border-line/10 bg-surface2/50 p-3" data-testid="selected-slot-readout">
             <p className="label mb-1.5">当前选中卡槽实时读数（卡槽 {targetSlot}）</p>
-            <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-3">
-              <Row label="NV 目标路径" value={nvTargetPath(targetSlot)} mono />
-              <Row label={`ubus IMEI ${targetSlot}`} value={showId(currentSlotUbusImei, 4, 4)} mono />
-              <Row label="NV550 DCI" value={showId(currentSlotNv550Imei, 4, 4)} mono />
+            <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-3 [&>*]:min-w-0">
+              <Row label="NV 目标路径" value={nvTargetPath(targetSlot)} mono wrap />
+              <Row label={`ubus IMEI ${targetSlot}`} value={showId(currentSlotUbusImei, 4, 4)} mono wrap />
+              <Row label="NV550 DCI" value={showId(currentSlotNv550Imei, 4, 4)} mono wrap />
             </div>
           </div>
 
           {/* Helper buttons */}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap gap-2">
             <Button
               size="sm"
               variant="subtle"
+              wrap
               disabled={!data?.imei1 || isBusy}
               onClick={() => {
                 if (!data?.imei1) return
@@ -1039,6 +1110,7 @@ export default function SimIdentityPage() {
             <Button
               size="sm"
               variant="subtle"
+              wrap
               disabled={!data?.imei2 || isBusy}
               onClick={() => {
                 if (!data?.imei2) return
@@ -1052,6 +1124,7 @@ export default function SimIdentityPage() {
             <Button
               size="sm"
               variant="subtle"
+              wrap
               disabled={isBusy}
               onClick={() => {
                 setTargetImei(generateRandomTestImei())
@@ -1064,6 +1137,7 @@ export default function SimIdentityPage() {
               <Button
                 size="sm"
                 variant="outline"
+                wrap
                 disabled={isBusy}
                 onClick={() => {
                   setTargetImei(completedImei)
@@ -1090,18 +1164,18 @@ export default function SimIdentityPage() {
 
           {/* Local real-time BCD & nvconfig.ini preview */}
           {localPreview && (
-            <div className="space-y-2 rounded-panel border border-line/10 bg-surface2/60 p-3" data-testid="local-bcd-preview">
+            <div className="min-w-0 space-y-2 rounded-panel border border-line/10 bg-surface2/60 p-3" data-testid="local-bcd-preview">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label">本地实时 NV550 编码预览</span>
                 <Chip tone="ok">Luhn &amp; BCD 回解一致</Chip>
               </div>
-              <Row label="目标 NV 路径" value={localPreview.targetNvPath} mono />
+              <Row label="目标 NV 路径" value={localPreview.targetNvPath} mono wrap />
               <Row label="9 字节 Packed BCD" value={localPreview.bytes9Hex} mono wrap />
               <Row label="nvconfig par 参数" value={localPreview.parHex} mono wrap />
-              <Row label="反解回显校验" value={localPreview.decodedImei} mono />
-              <div>
+              <Row label="反解回显校验" value={localPreview.decodedImei} mono wrap />
+              <div className="min-w-0">
                 <p className="label mb-1">/nvefs/nvconfig.ini 预览（未写入）</p>
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {localPreview.iniPreview}
                 </pre>
               </div>
@@ -1109,13 +1183,13 @@ export default function SimIdentityPage() {
           )}
 
           {/* Auto-backup toggle & Action buttons */}
-          <div className="space-y-3 rounded-panel border border-line/10 bg-surface2/40 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p id="auto-backup-label" className="text-body font-medium text-ink">
+          <div className="min-w-0 space-y-3 rounded-panel border border-line/10 bg-surface2/40 p-3">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 basis-52">
+                <p id="auto-backup-label" className="break-words text-body font-medium text-ink">
                   写入前自动检查/备份三分区（modemst1 / modemst2 / fsg）
                 </p>
-                <p className="text-meta text-ink3">
+                <p className="break-words text-meta text-ink3">
                   {backups?.has_valid_backup
                     ? '当前已有有效备份；开启后仅在无有效备份时自动创建备份。'
                     : '当前尚无备份；建议保持开启，写入前自动备份后再写 NVEFS。'}
@@ -1129,10 +1203,11 @@ export default function SimIdentityPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-line/8 pt-3">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 border-t border-line/8 pt-3">
               <Button
                 size="md"
                 variant="outline"
+                wrap
                 loading={busyAction === 'simulate'}
                 disabled={!targetValidation.ok || !simulateReady || isBusy}
                 onClick={() => void handleSimulate()}
@@ -1142,6 +1217,7 @@ export default function SimIdentityPage() {
               <Button
                 size="md"
                 variant="outline"
+                wrap
                 loading={busyAction === 'write'}
                 disabled={!writeReady || !targetValidation.ok || pendingOtherSlot || isBusy}
                 onClick={() => void handleWrite(false)}
@@ -1151,6 +1227,7 @@ export default function SimIdentityPage() {
               <Button
                 size="md"
                 variant="danger"
+                wrap
                 loading={busyAction === 'write_reboot'}
                 disabled={!writeReady || !targetValidation.ok || pendingOtherSlot || isBusy}
                 onClick={() => void handleWrite(true)}
@@ -1160,7 +1237,7 @@ export default function SimIdentityPage() {
             </div>
 
             {writeDisabledReason && (
-              <p className="text-meta text-ink2" data-testid="write-disabled-reason">
+              <p className="break-words text-meta text-ink2" data-testid="write-disabled-reason">
                 {writeDisabledReason}
               </p>
             )}
@@ -1168,16 +1245,16 @@ export default function SimIdentityPage() {
 
           {/* Server dry-run simulation output */}
           {activeSimulation && (
-            <div className="space-y-2 rounded-panel border border-ok/30 bg-ok/5 p-3" data-testid="server-simulation-result">
+            <div className="min-w-0 space-y-2 rounded-panel border border-ok/30 bg-ok/5 p-3" data-testid="server-simulation-result">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label text-ok">服务端 DRY-RUN 仿真结果（未写入基带）</span>
                 <Chip tone="ok">卡槽 {activeSimulation.slot} · 校验通过</Chip>
               </div>
-              <Row label="目标 NV 路径" value={activeSimulation.target} mono />
-              <Row label="校验 IMEI" value={showId(activeSimulation.imei, 4, 4)} mono />
+              <Row label="目标 NV 路径" value={activeSimulation.target} mono wrap />
+              <Row label="校验 IMEI" value={showId(activeSimulation.imei, 4, 4)} mono wrap />
               <Row label="par 字节向量" value={activeSimulation.par} mono wrap />
               {activeSimulation.ini_preview && (
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {activeSimulation.ini_preview}
                 </pre>
               )}
@@ -1185,14 +1262,14 @@ export default function SimIdentityPage() {
           )}
 
           {/* Collapsible offline SSH CLI reference for power users */}
-          <details className="rounded-panel border border-line/10 bg-surface2/30 p-3">
-            <summary className="cursor-pointer select-none font-mono text-caption font-semibold uppercase tracking-wider text-ink2 hover:text-ink">
+          <details className="min-w-0 w-full max-w-full overflow-hidden rounded-panel border border-line/10 bg-surface2/30 p-3">
+            <summary className="cursor-pointer select-none break-words font-mono text-caption font-semibold uppercase tracking-wider text-ink2 hover:text-ink">
               离线 SSH CLI 命令参考（免解锁码双卡版 · 应急 / 高级用户）
             </summary>
-            <div className="mt-3 min-w-0 space-y-2.5">
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="label">1. 只读自检与双卡读取</p>
+            <div className="mt-3 min-w-0 max-w-full space-y-2.5">
+              <div className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="label min-w-0 break-words">1. 只读自检与双卡读取</p>
                   <button
                     type="button"
                     onClick={() => void copyText('cmd_verify', cliCommands.verify)}
@@ -1201,13 +1278,13 @@ export default function SimIdentityPage() {
                     {copiedKey === 'cmd_verify' ? '已复制' : '复制'}
                   </button>
                 </div>
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {cliCommands.verify}
                 </pre>
               </div>
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="label">2. 服务端仿真 (simulate)</p>
+              <div className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="label min-w-0 break-words">2. 服务端仿真 (simulate)</p>
                   <button
                     type="button"
                     onClick={() => void copyText('cmd_simulate', cliCommands.simulate)}
@@ -1216,13 +1293,13 @@ export default function SimIdentityPage() {
                     {copiedKey === 'cmd_simulate' ? '已复制' : '复制'}
                   </button>
                 </div>
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {cliCommands.simulate}
                 </pre>
               </div>
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="label">3. 三分区手动备份 (modemst1 / modemst2 / fsg)</p>
+              <div className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="label min-w-0 break-words">3. 三分区手动备份 (modemst1 / modemst2 / fsg)</p>
                   <button
                     type="button"
                     onClick={() => void copyText('cmd_backup', cliCommands.backup)}
@@ -1231,13 +1308,13 @@ export default function SimIdentityPage() {
                     {copiedKey === 'cmd_backup' ? '已复制' : '复制'}
                   </button>
                 </div>
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {cliCommands.backup}
                 </pre>
               </div>
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="label">4. 手动写入命令（免解锁码 · 操作前请先备份）</p>
+              <div className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="label min-w-0 break-words">4. 手动写入命令（免解锁码 · 操作前请先备份）</p>
                   <button
                     type="button"
                     onClick={() => void copyText('cmd_write', cliCommands.write)}
@@ -1246,7 +1323,7 @@ export default function SimIdentityPage() {
                     {copiedKey === 'cmd_write' ? '已复制' : '复制'}
                   </button>
                 </div>
-                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                <pre className="w-full min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
                   {cliCommands.write}
                 </pre>
               </div>

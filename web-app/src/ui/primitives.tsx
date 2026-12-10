@@ -19,12 +19,12 @@ export function Card({
   return (
     <section className={`field-card min-w-0 rounded-panel border border-line/8 bg-surface ${className}`}>
       {title != null && (
-        <header className="flex items-center justify-between gap-2 border-b border-line/8 px-4 py-2.5">
-          <h2 className="font-display text-sm font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line/8 px-4 py-2.5">
+          <h2 className="min-w-0 font-display text-sm font-semibold tracking-[-0.01em] text-ink">{title}</h2>
           {action}
         </header>
       )}
-      <div className={pad ? 'p-4' : ''}>{children}</div>
+      <div className={`min-w-0 ${pad ? 'p-4' : ''}`}>{children}</div>
     </section>
   )
 }
@@ -63,8 +63,8 @@ export function Row({
   wrap?: boolean
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-0.5 text-body">
-      <span className="shrink-0 text-ink2">{label}</span>
+    <div className="flex min-w-0 items-baseline justify-between gap-3 py-0.5 text-body">
+      <span className="max-w-[48%] shrink-0 break-words text-ink2">{label}</span>
       <span
         className={`min-w-0 text-right text-ink ${mono ? 'tnum font-mono text-meta' : 'font-medium'} ${
           wrap ? 'break-all' : 'truncate'
@@ -92,8 +92,8 @@ const CHIP_TONES: Record<ChipTone, string> = {
 export function Chip({ children, tone = 'default', wrap = false }: { children: ReactNode; tone?: ChipTone; wrap?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-chip border px-1.5 py-px font-mono text-caption font-medium ${
-        wrap ? 'max-w-full whitespace-normal text-left' : 'whitespace-nowrap'
+      className={`inline-flex max-w-full items-center gap-1 rounded-chip border px-1.5 py-px font-mono text-caption font-medium ${
+        wrap ? 'whitespace-normal break-words text-left' : 'whitespace-nowrap'
       } ${CHIP_TONES[tone]}`}
     >
       {children}
