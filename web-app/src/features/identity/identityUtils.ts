@@ -21,8 +21,18 @@ export function luhnExpectedCheck(imei14: string): number {
 
 export function validateImeiLocal(raw: string): ImeiValidationResult {
   const s = raw.trim()
-  if (!s) return { ok: false, empty: true, text: '请输入 15 位数字 IMEI（纯本地离线校验）' }
+  if (!s) return { ok: false, empty: true, text: '请输入 15 位数字 IMEI（支持输入前 14 位补全末位校验位）' }
   if (!/^\d+$/.test(s)) return { ok: false, text: 'IMEI 只能包含 0-9 纯数字' }
+  if (s.length === 14) {
+    const expectedDigit = luhnExpectedCheck(s)
+    const suggested = `${s}${expectedDigit}`
+    return {
+      ok: false,
+      text: `已输入 14 位，末位校验位应为 ${expectedDigit}（可一键补全：${suggested}）`,
+      expectedDigit,
+      suggested,
+    }
+  }
   if (s.length !== 15) return { ok: false, text: `当前长度 ${s.length} 位，需要正好 15 位` }
   const expectedDigit = luhnExpectedCheck(s.slice(0, 14))
   const got = Number.parseInt(s[14], 10)
@@ -36,6 +46,36 @@ export function validateImeiLocal(raw: string): ImeiValidationResult {
     }
   }
   return { ok: true, text: '15 位格式与 Luhn 校验通过', expectedDigit, suggested: s }
+}
+
+/** Completes or fixes the 15th Luhn check digit when 14 or 15 ASCII digits are provided. */
+export function completeImeiCheckDigit(raw: string): string | null {
+  const s = raw.trim()
+  if (!/^\d{14,15}$/.test(s)) return null
+  const prefix14 = s.slice(0, 14)
+  return `${prefix14}${luhnExpectedCheck(prefix14)}`
+}
+
+function defaultRandomFloat(): number {
+  const cryptoObj = globalThis.crypto
+  if (cryptoObj?.getRandomValues) {
+    const buf = new Uint32Array(1)
+    cryptoObj.getRandomValues(buf)
+    return buf[0] / 4294967296
+  }
+  return Math.random()
+}
+
+/** Generates a Luhn-valid 15-digit test IMEI (pure client math; deterministic when rng is provided). */
+export function generateRandomTestImei(prefix = '86600507', rng: () => number = defaultRandomFloat): string {
+  const cleanPrefix = prefix.replace(/\D+/g, '').slice(0, 14) || '86600507'
+  let base = cleanPrefix
+  while (base.length < 14) {
+    const sample = rng()
+    const bounded = Number.isFinite(sample) ? Math.max(0, Math.min(0.999999999999, sample)) : 0
+    base += String(Math.floor(bounded * 10))
+  }
+  return `${base}${luhnExpectedCheck(base)}`
 }
 
 export interface Nv550Preview {
@@ -96,4 +136,53 @@ export function maskIdentifier(value: string, keepStart = 4, keepEnd = 4): strin
   if (!clean) return ''
   if (clean.length <= keepStart + keepEnd) return '*'.repeat(clean.length)
   return `${clean.slice(0, keepStart)}${'•'.repeat(Math.min(8, clean.length - keepStart - keepEnd))}${clean.slice(-keepEnd)}`
+}
+
+const DEFAULT_U60_IMEI_BIN = '/data/ufi-tools/imei/u60-imei'
+
+function shellQuoteOrPlaceholder(val: string | undefined, placeholder: string): string {
+  const trimmed = (val ?? '').trim()
+  if (!trimmed) return placeholder
+  if (/^[A-Za-z0-9_.:/@-]+$/.test(trimmed)) return trimmed
+  return `'${trimmed.replace(/'/g, `'\\''`)}'`
+}
+
+export interface U60ImeiCommands {
+  slot: 1 | 2
+  imeiValid: boolean
+  verify: string
+  simulate: string
+  backup: string
+  write: string
+}
+
+/** Builds offline SSH CLI reference commands for the unlock-free Dual-SIM u60-imei binary. */
+export function buildU60ImeiCommands(opts: {
+  imei?: string
+  slot?: 1 | 2
+  binaryPath?: string
+} = {}): U60ImeiCommands {
+  const bin = shellQuoteOrPlaceholder(opts.binaryPath, DEFAULT_U60_IMEI_BIN)
+  const rawImei = (opts.imei ?? '').trim()
+  const slot: 1 | 2 = opts.slot === 2 ? 2 : 1
+  const imeiValid = validateImeiLocal(rawImei).ok
+  const safeImei = shellQuoteOrPlaceholder(rawImei, '<15位IMEI>')
+  return {
+    slot,
+    imeiValid,
+    verify: [
+      `sha256sum ${bin}`,
+      `${bin} selftest`,
+      `${bin} read --slot all`,
+    ].join('\n'),
+    simulate: `${bin} simulate ${safeImei} --slot ${slot}`,
+    backup: [
+      'mkdir -p /data/ufi-tools/imei/backups/manual',
+      'dd if=/dev/block/bootdevice/by-name/modemst1 of=/data/ufi-tools/imei/backups/manual/modemst1.img bs=4096',
+      'dd if=/dev/block/bootdevice/by-name/modemst2 of=/data/ufi-tools/imei/backups/manual/modemst2.img bs=4096',
+      'dd if=/dev/block/bootdevice/by-name/fsg of=/data/ufi-tools/imei/backups/manual/fsg.img bs=4096',
+      '(cd /data/ufi-tools/imei/backups/manual && sha256sum modemst1.img modemst2.img fsg.img > SHA256SUMS)',
+    ].join('\n'),
+    write: `${bin} write ${safeImei} --slot ${slot}`,
+  }
 }

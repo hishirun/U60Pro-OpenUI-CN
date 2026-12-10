@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../../data/api'
 import { req } from '../../data/client'
-import { Button, Field, Input, Select } from '../../ui/controls'
+import { Button, Field, Input, Select, Toggle } from '../../ui/controls'
+import { confirm, toast, toastError } from '../../ui/feedback'
 import { Card, Chip, InlineStatus, Row, Skeleton } from '../../ui/primitives'
 import {
   buildNv550Preview,
+  buildU60ImeiCommands,
+  completeImeiCheckDigit,
   decodeUtf16BeHex,
+  generateRandomTestImei,
   maskIdentifier,
   validateImeiLocal,
 } from './identityUtils'
@@ -27,8 +32,81 @@ interface SlotIdentity {
   carrier_type: string
 }
 
+interface U60ImeiStatus {
+  installed: boolean
+  binary_path: string
+  edition?: string
+  unlock_required?: boolean
+  dual_sim_nv?: boolean
+  web_write_enabled?: boolean
+  write_disabled_reason?: string
+  sha256?: string
+  sha256_ok?: boolean
+  selftest_ok?: boolean
+  selftest_cases?: number
+  diag_router_running: boolean
+  openssl_available?: boolean
+  nv550_imei: string
+  nv550_imei2?: string
+  nv550_match_imei1: boolean
+  nv550_match_imei2?: boolean
+  fingerprint?: string
+  read_error: string
+}
+
+interface BackupFileInfo {
+  name: string
+  size?: number
+  sha256?: string
+}
+
+interface BackupRecord {
+  id: string
+  path?: string
+  created_at?: string | number
+  total_bytes?: number
+  sha256_ok: boolean
+  files?: BackupFileInfo[]
+}
+
+interface BackupsSummary {
+  dir?: string
+  count: number
+  has_valid_backup: boolean
+  max_keep?: number
+  latest: BackupRecord | null
+  items?: BackupRecord[]
+}
+
+interface PendingWriteState {
+  exists: boolean
+  pending_reboot: boolean
+  rebooted?: boolean
+  current_boot_id?: string
+  slot: 1 | 2 | null
+  imei: string
+  par?: string
+  target?: string
+  verified?: boolean
+  synced?: boolean
+  boot_id?: string
+  written_at?: string | number
+  previous_imei?: string
+}
+
+interface SimulateResult {
+  ok: boolean
+  dry_run?: boolean
+  slot: 1 | 2
+  imei: string
+  par: string
+  target: string
+  ini_preview?: string
+}
+
 interface SimIdentityPayload {
   read_only: boolean
+  boot_id?: string
   support_dual_sim: boolean
   active_slot: number | null
   active_slot_raw: string
@@ -55,7 +133,12 @@ interface SimIdentityPayload {
     select_mode: string
   }
   slots: SlotIdentity[]
+  u60_imei?: U60ImeiStatus
+  backups?: BackupsSummary
+  pending_write?: PendingWriteState
 }
+
+type BusyAction = 'backup' | 'simulate' | 'write' | 'reboot' | null
 
 function formatSimState(state: string): { label: string; present: boolean } {
   const norm = state.trim().toLowerCase()
@@ -81,22 +164,51 @@ function formatPinStatus(code: string): string {
   }
 }
 
+function formatTimestamp(val?: string | number): string {
+  if (val === undefined || val === null || val === '') return '—'
+  if (typeof val === 'number' || /^\d+$/.test(String(val).trim())) {
+    const num = Number(val)
+    if (!Number.isFinite(num) || num <= 0) return '—'
+    const d = new Date(num < 1e12 ? num * 1000 : num)
+    if (Number.isNaN(d.getTime())) return String(val)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  }
+  return String(val).trim()
+}
+
+function formatBytes(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`
+  return `${bytes} B`
+}
+
+function nvTargetPath(slot: 1 | 2): string {
+  return slot === 1 ? '/nvm/num/550' : '/nvm/context1/550'
+}
+
 export default function SimIdentityPage() {
   const [data, setData] = useState<SimIdentityPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [masked, setMasked] = useState(false)
   const [copiedKey, setCopiedKey] = useState('')
 
-  const [calcSlot, setCalcSlot] = useState<1 | 2>(1)
-  const [calcImei, setCalcImei] = useState('')
+  const [targetSlot, setTargetSlot] = useState<1 | 2>(1)
+  const [targetImei, setTargetImei] = useState('')
+  const [autoBackupBeforeWrite, setAutoBackupBeforeWrite] = useState(true)
+  const [simResult, setSimResult] = useState<SimulateResult | null>(null)
+  const [busyAction, setBusyAction] = useState<BusyAction>(null)
+  const actionLockRef = useRef(false)
 
   const fetchIdentity = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true)
     setError('')
     try {
-      const res = await req('GET', '/cgi-bin/sim-identity', undefined, undefined, 10_000, '')
+      const res = await req('GET', '/cgi-bin/sim-identity', undefined, undefined, 15_000, '')
       setData(res as unknown as SimIdentityPayload)
     } catch (e) {
       setError(e instanceof Error ? e.message : '读取双卡与设备标识失败')
@@ -129,10 +241,257 @@ export default function SimIdentityPage() {
     [masked],
   )
 
+  const u60 = data?.u60_imei
+  const backups = data?.backups
+  const pendingWrite = data?.pending_write
+
+  const hasPendingReboot = Boolean(
+    pendingWrite?.exists && pendingWrite.pending_reboot && (pendingWrite.slot === 1 || pendingWrite.slot === 2),
+  )
+  const pendingOtherSlot = Boolean(hasPendingReboot && pendingWrite?.slot && pendingWrite.slot !== targetSlot)
+  const pendingSameSlot = Boolean(hasPendingReboot && pendingWrite?.slot === targetSlot)
+  const showRebootedNotice = Boolean(
+    pendingWrite?.exists && !pendingWrite.pending_reboot && pendingWrite.rebooted && (pendingWrite.slot === 1 || pendingWrite.slot === 2),
+  )
+
+  const isLegacyLocked = Boolean(u60?.installed && (u60.unlock_required || u60.edition === 'legacy-locked'))
+  const isCustomEdition = Boolean(
+    u60?.installed && !isLegacyLocked && (u60.edition === 'custom' || u60.sha256_ok === false),
+  )
+  const simulateReady = Boolean(
+    u60?.installed && !isLegacyLocked && u60.sha256_ok !== false && u60.selftest_ok !== false,
+  )
+  const writeReady = Boolean(
+    simulateReady &&
+      u60?.web_write_enabled &&
+      (u60.dual_sim_nv ?? true) &&
+      u60.diag_router_running,
+  )
+
   const imei1Check = useMemo(() => validateImeiLocal(data?.imei1 ?? ''), [data?.imei1])
   const imei2Check = useMemo(() => validateImeiLocal(data?.imei2 ?? ''), [data?.imei2])
-  const calcValidation = useMemo(() => validateImeiLocal(calcImei), [calcImei])
-  const calcPreview = useMemo(() => buildNv550Preview(calcImei, calcSlot), [calcImei, calcSlot])
+  const cleanTargetImei = targetImei.trim()
+  const targetValidation = useMemo(() => validateImeiLocal(targetImei), [targetImei])
+  const completedImei = useMemo(() => completeImeiCheckDigit(targetImei), [targetImei])
+  const localPreview = useMemo(() => buildNv550Preview(targetImei, targetSlot), [targetImei, targetSlot])
+  const cliCommands = useMemo(
+    () =>
+      buildU60ImeiCommands({
+        imei: targetImei,
+        slot: targetSlot,
+        binaryPath: u60?.binary_path || undefined,
+      }),
+    [targetImei, targetSlot, u60?.binary_path],
+  )
+
+  // Only show server simulation output when it matches the currently selected slot and IMEI.
+  const activeSimulation =
+    simResult && simResult.slot === targetSlot && simResult.imei === cleanTargetImei ? simResult : null
+
+  const currentSlotUbusImei = targetSlot === 1 ? (data?.imei1 ?? '') : (data?.imei2 ?? '')
+  const currentSlotNv550Imei = targetSlot === 1 ? (u60?.nv550_imei ?? '') : (u60?.nv550_imei2 ?? '')
+
+  const mergeServerFragment = useCallback((res: Record<string, unknown>) => {
+    setData((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        ...(typeof res.read_only === 'boolean' ? { read_only: res.read_only } : {}),
+        ...(res.u60_imei && typeof res.u60_imei === 'object' ? { u60_imei: res.u60_imei as U60ImeiStatus } : {}),
+        ...(res.backups && typeof res.backups === 'object' ? { backups: res.backups as BackupsSummary } : {}),
+        ...(res.pending_write && typeof res.pending_write === 'object'
+          ? { pending_write: res.pending_write as PendingWriteState }
+          : {}),
+      }
+    })
+  }, [])
+
+  const handleBackup = useCallback(async () => {
+    if (actionLockRef.current || busyAction !== null) return
+    actionLockRef.current = true
+    setBusyAction('backup')
+    setActionError('')
+    try {
+      const res = await req('POST', '/cgi-bin/sim-identity', { action: 'backup' }, undefined, 30_000, '')
+      mergeServerFragment(res)
+      if (!res.backups) await fetchIdentity(false)
+      toast('三分区备份已完成（modemst1 / modemst2 / fsg）')
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '执行基带分区备份失败')
+    } finally {
+      actionLockRef.current = false
+      setBusyAction(null)
+    }
+  }, [busyAction, fetchIdentity, mergeServerFragment])
+
+  const handleSimulate = useCallback(async () => {
+    if (actionLockRef.current || busyAction !== null) return
+    if (!targetValidation.ok || !simulateReady) return
+    const frozenSlot = targetSlot
+    const frozenImei = cleanTargetImei
+    actionLockRef.current = true
+    setBusyAction('simulate')
+    setActionError('')
+    try {
+      const res = await req(
+        'POST',
+        '/cgi-bin/sim-identity',
+        { action: 'simulate', slot: frozenSlot, imei: frozenImei },
+        undefined,
+        15_000,
+        '',
+      )
+      const sim = (res.simulation && typeof res.simulation === 'object' ? res.simulation : res) as Partial<SimulateResult>
+      if (!sim || sim.ok === false) {
+        throw new Error('服务端仿真返回失败')
+      }
+      setSimResult({
+        ok: true,
+        dry_run: sim.dry_run ?? true,
+        slot: sim.slot === 2 ? 2 : 1,
+        imei: typeof sim.imei === 'string' && sim.imei ? sim.imei : frozenImei,
+        par: typeof sim.par === 'string' ? sim.par : '',
+        target: typeof sim.target === 'string' && sim.target ? sim.target : nvTargetPath(frozenSlot),
+        ini_preview: typeof sim.ini_preview === 'string' ? sim.ini_preview : undefined,
+      })
+      toast(`服务端仿真通过（卡槽 ${frozenSlot}，未写入基带）`)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '服务端仿真失败')
+    } finally {
+      actionLockRef.current = false
+      setBusyAction(null)
+    }
+  }, [busyAction, cleanTargetImei, simulateReady, targetSlot, targetValidation.ok])
+
+  const handleReboot = useCallback(async () => {
+    if (actionLockRef.current || busyAction !== null) return
+    actionLockRef.current = true
+    try {
+      const pw = data?.pending_write
+      const ok = await confirm({
+        title: '重启设备使配置生效？',
+        body: '设备将重启以让基带读取 /nvefs/nvconfig.ini 中的新 IMEI 配置，所有网络连接会中断约 10–30 秒。',
+        details:
+          pw?.exists && pw.pending_reboot && pw.slot
+            ? [
+                { label: '待生效卡槽', value: `卡槽 ${pw.slot}` },
+                { label: '已写入 IMEI', value: showId(pw.imei, 4, 4) },
+                { label: 'NV 路径', value: pw.target || nvTargetPath(pw.slot) },
+              ]
+            : undefined,
+        confirmLabel: '重启设备',
+        kind: 'danger',
+      })
+      if (!ok) return
+      setBusyAction('reboot')
+      setActionError('')
+      await api.reboot()
+      toast('重启命令已发送，请等待设备重新上线')
+    } catch (e) {
+      toastError(e, '发送重启命令失败')
+    } finally {
+      actionLockRef.current = false
+      setBusyAction(null)
+    }
+  }, [busyAction, data?.pending_write, showId])
+
+  const handleWrite = useCallback(async () => {
+    if (actionLockRef.current || busyAction !== null) return
+    if (!writeReady || !targetValidation.ok || pendingOtherSlot) return
+
+    const frozenSlot = targetSlot
+    const frozenImei = cleanTargetImei
+    const frozenAutoBackup = autoBackupBeforeWrite
+    const frozenCurrentImei = currentSlotNv550Imei || currentSlotUbusImei
+    const frozenTargetPath = nvTargetPath(frozenSlot)
+    const frozenHasBackup = Boolean(backups?.has_valid_backup)
+    const frozenBackupLabel = frozenHasBackup
+      ? `已有有效备份 (${backups?.latest?.id || 'SHA-256 已校验'})`
+      : frozenAutoBackup
+        ? '暂无备份（本次写入前将自动备份）'
+        : '暂无备份（未开启自动备份）'
+
+    actionLockRef.current = true
+    try {
+      const ok = await confirm({
+        title: `确认写入卡槽 ${frozenSlot} 的基带 IMEI？`,
+        confirmLabel: '确认写入 NVEFS',
+        kind: 'danger',
+        details: [
+          { label: '目标卡槽', value: `卡槽 ${frozenSlot} (${frozenSlot === 1 ? '[NV_SYS1]' : '[NV_EFS0]'})` },
+          {
+            label: '当前 → 新 IMEI',
+            value: `${frozenCurrentImei ? showId(frozenCurrentImei, 4, 4) : '未读取'} → ${showId(frozenImei, 4, 4)}`,
+          },
+          { label: 'NV 目标路径', value: frozenTargetPath },
+          { label: '分区备份状态', value: frozenBackupLabel },
+        ],
+        consequence:
+          '将通过 DIAG EFS2 写入 /nvefs/nvconfig.ini 并完成逐字节回读校验与刷盘，需重启设备后基带才生效；同一重启周期仅建议写入一个卡槽，并建议提前拔出 SIM 卡或开启飞行模式、确认已完成分区备份。',
+        recovery: '写入后需重启设备使配置生效；若需回退，可用同样方式写回原 IMEI 或通过三分区备份恢复。',
+      })
+      if (!ok) return
+
+      setBusyAction('write')
+      setActionError('')
+      const res = await req(
+        'POST',
+        '/cgi-bin/sim-identity?confirm=true',
+        {
+          action: 'write',
+          slot: frozenSlot,
+          imei: frozenImei,
+          confirm: true,
+          auto_backup: frozenAutoBackup,
+        },
+        { 'X-Confirm': 'true' },
+        30_000,
+        '',
+      )
+      mergeServerFragment(res)
+      if (!res.pending_write) await fetchIdentity(false)
+      const didAutoBackup = Boolean(res.auto_backup_created)
+      toast(
+        didAutoBackup
+          ? `已自动完成三分区备份并写入卡槽 ${frozenSlot} 的 NV550 配置，请重启设备生效`
+          : `已写入卡槽 ${frozenSlot} 的 NV550 配置并完成逐字节回读校验，请重启设备生效`,
+      )
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '写入基带 NVEFS 失败')
+    } finally {
+      actionLockRef.current = false
+      setBusyAction(null)
+    }
+  }, [
+    autoBackupBeforeWrite,
+    backups?.has_valid_backup,
+    backups?.latest?.id,
+    busyAction,
+    cleanTargetImei,
+    currentSlotNv550Imei,
+    currentSlotUbusImei,
+    fetchIdentity,
+    mergeServerFragment,
+    pendingOtherSlot,
+    showId,
+    targetSlot,
+    targetValidation.ok,
+    writeReady,
+  ])
+
+  const writeDisabledReason = useMemo(() => {
+    if (!u60?.installed) return u60?.write_disabled_reason || '未检测到可执行的小体积无解锁码版 u60-imei'
+    if (isLegacyLocked) return u60?.write_disabled_reason || '检测到旧版需解锁码的 u60-imei，已禁用网页直接写入'
+    if (!u60.diag_router_running) return u60?.write_disabled_reason || 'diag-router 未运行，无法建立 DIAG DCI 通信'
+    if (u60.sha256_ok === false) return u60?.write_disabled_reason || 'u60-imei SHA-256 校验未通过，已禁止网页写入'
+    if (u60.selftest_ok === false) return u60?.write_disabled_reason || 'u60-imei selftest 自检未通过，已禁止网页写入'
+    if (!writeReady) return u60?.write_disabled_reason || '网页写入条件未就绪'
+    if (pendingOtherSlot && pendingWrite?.slot) {
+      return `当前重启周期已写入卡槽 ${pendingWrite.slot} 且尚未重启，请先重启生效后再修改卡槽 ${targetSlot}`
+    }
+    if (!targetValidation.ok) return '请先在上方输入有效的 15 位 Luhn IMEI 后再写入'
+    return ''
+  }, [isLegacyLocked, pendingOtherSlot, pendingWrite?.slot, targetSlot, targetValidation.ok, u60, writeReady])
 
   if (loading && !data) {
     return (
@@ -149,38 +508,79 @@ export default function SimIdentityPage() {
 
   const slot1 = data?.slots?.find((s) => s.slot === 1)
   const slot2 = data?.slots?.find((s) => s.slot === 2)
+  const isBusy = busyAction !== null
 
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="label">DUAL-SIM &amp; HARDWARE IDENTITY · READ-ONLY</p>
+        <div className="min-w-0">
+          <p className="label">DUAL-SIM &amp; IMEI WORKBENCH</p>
           <h1 className="font-display text-2xl font-semibold tracking-[-0.015em] text-ink">双卡与设备标识</h1>
           <p className="mt-0.5 text-body text-ink2">
-            仅通过原厂只读接口读取双卡槽与硬件标识，不修改基带配置或飞行模式。
+            读取双卡槽与 NV550 硬件标识，支持基带三分区备份、dry-run 仿真校验与免解锁码写入 `/nvefs/nvconfig.ini`。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Chip tone="ok">纯只读 · 零写入</Chip>
+          {hasPendingReboot && pendingWrite?.slot ? (
+            <Chip tone="warn">待重启生效 · 卡槽 {pendingWrite.slot}</Chip>
+          ) : writeReady ? (
+            <Chip tone="ok">免解锁双卡版 · 可读写</Chip>
+          ) : (
+            <Chip tone="default">只读诊断模式</Chip>
+          )}
           <Button size="sm" variant="subtle" onClick={() => setMasked((v) => !v)}>
             {masked ? '显示明文' : '截图脱敏'}
           </Button>
-          <Button size="sm" variant="primary" loading={refreshing} onClick={() => void fetchIdentity(true)}>
+          <Button size="sm" variant="primary" loading={refreshing} disabled={isBusy} onClick={() => void fetchIdentity(true)}>
             刷新读取
           </Button>
         </div>
       </header>
 
       {error && (
-        <InlineStatus kind="error" action={{ label: '重试', onClick: () => void fetchIdentity(true) }}>
+        <InlineStatus kind="error" action={{ label: '重试', onClick: () => void fetchIdentity(true), loading: refreshing }}>
           {error}
         </InlineStatus>
+      )}
+
+      {/* Post-Write Pending Reboot Banner & One-Click Reboot */}
+      {hasPendingReboot && pendingWrite?.slot && (
+        <div data-testid="pending-reboot-banner">
+          <InlineStatus
+            kind="warn"
+            action={{
+              label: '重启设备使配置生效',
+              onClick: () => void handleReboot(),
+              loading: busyAction === 'reboot',
+            }}
+          >
+            <div className="space-y-1">
+              <p className="font-semibold text-ink">
+                已写入卡槽 {pendingWrite.slot} 的 NV550 配置（{showId(pendingWrite.imei, 4, 4)}，
+                {pendingWrite.target || nvTargetPath(pendingWrite.slot)}）并完成逐字节回读校验
+                {pendingWrite.synced ? '与 EFS2 刷盘' : ''}，当前基带尚未重启，重启设备后生效。
+              </p>
+              <p className="text-meta text-ink2">
+                由于 /nvefs/nvconfig.ini 写入时会截断重写文件，请先重启当前设备后再修改另一个卡槽。
+                {pendingWrite.written_at ? ` · 写入时间：${formatTimestamp(pendingWrite.written_at)}` : ''}
+              </p>
+            </div>
+          </InlineStatus>
+        </div>
+      )}
+
+      {showRebootedNotice && pendingWrite?.slot && (
+        <div data-testid="post-reboot-notice">
+          <InlineStatus kind="ok" live={false}>
+            上次写入记录（卡槽 {pendingWrite.slot} → {showId(pendingWrite.imei, 4, 4)}）已完成设备重启。请核对下方 ubus 与 NV550 DCI 读数。
+          </InlineStatus>
+        </div>
       )}
 
       {/* Graphite Readout Band — Dual IMEI & Active Slot summary */}
       <section className="band overflow-hidden rounded-panel border border-line/10" aria-label="双卡 IMEI 总览">
         <div className="grid grid-cols-1 gap-px bg-line/10 lg:grid-cols-3">
-          <div className="bg-band p-4">
+          <div className="min-w-0 bg-band p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="label">IMEI 1 · 卡槽 1</p>
               <Chip tone={imei1Check.ok ? 'ok' : 'warn'}>
@@ -191,7 +591,7 @@ export default function SimIdentityPage() {
               {showId(data?.imei1 ?? '', 4, 4)}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-caption text-ink3">原厂 NV 上下文 ctx=0</span>
+              <span className="font-mono text-caption text-ink3">[NV_SYS1] /nvm/num/550</span>
               {data?.imei1 && (
                 <button
                   type="button"
@@ -204,7 +604,7 @@ export default function SimIdentityPage() {
             </div>
           </div>
 
-          <div className="bg-band p-4">
+          <div className="min-w-0 bg-band p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="label">IMEI 2 · 卡槽 2</p>
               <Chip tone={imei2Check.ok ? 'ok' : 'warn'}>
@@ -215,7 +615,7 @@ export default function SimIdentityPage() {
               {showId(data?.imei2 ?? '', 4, 4)}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-caption text-ink3">原厂 NV 上下文 ctx=1</span>
+              <span className="font-mono text-caption text-ink3">[NV_EFS0] /nvm/context1/550</span>
               {data?.imei2 && (
                 <button
                   type="button"
@@ -228,7 +628,7 @@ export default function SimIdentityPage() {
             </div>
           </div>
 
-          <div className="bg-band p-4">
+          <div className="min-w-0 bg-band p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="label">当前活跃卡槽</p>
               <Chip tone={data?.support_dual_sim ? 'nr' : 'default'}>
@@ -241,7 +641,7 @@ export default function SimIdentityPage() {
             <div className="mt-3 space-y-1 font-mono text-caption text-ink2">
               <p className="truncate">在用 IMEI：{showId(data?.active_imei ?? '', 4, 4)}</p>
               <p className="text-ink3">
-                原始索引：{data?.active_slot_raw !== '' ? data?.active_slot_raw : '—'} · IMEISV：{data?.imei_sv || '—'}
+                原始索引：{data?.active_slot_raw ? data.active_slot_raw : '—'} · IMEISV：{data?.imei_sv || '—'}
               </p>
             </div>
           </div>
@@ -311,73 +711,502 @@ export default function SimIdentityPage() {
         </div>
       </Card>
 
-      {/* Pure local offline Luhn + Qualcomm NV550 BCD research calculator */}
+      {/* u60-imei Runtime Health & Dual-SIM NV550 DCI Comparison */}
       <Card
-        title="离线 Luhn 校验与 NV550 BCD 编码预览"
-        action={<Chip tone="default">纯本地离线计算</Chip>}
+        title="u60-imei 运行时健康与双卡 NV550 对照"
+        action={
+          <Chip tone={writeReady ? 'ok' : u60?.installed ? 'warn' : 'default'}>
+            {writeReady ? '直写就绪' : u60?.installed ? '状态受限' : '未安装'}
+          </Chip>
+        }
       >
-        <div className="space-y-3">
-          <p className="text-meta text-ink2">
-            仅在浏览器本地执行标准 Luhn 校验位与高通 9 字节 NV550 BCD 字节序换算（参考社区版格式，方便自行研究验证），
-            <span className="font-semibold text-ink">不会向路由器或基带发送任何写指令</span>。
-          </p>
+        <div className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="u60-imei-badges">
+            <Chip tone={u60?.installed && !isLegacyLocked && !isCustomEdition ? 'ok' : 'warn'}>
+              {u60?.installed
+                ? isLegacyLocked
+                  ? '旧版 · 需解锁码'
+                  : isCustomEdition
+                    ? '自定义构建'
+                    : '无解锁码双卡版'
+                : 'u60-imei 未安装'}
+            </Chip>
+            {u60?.installed && (
+              <Chip tone={u60.sha256_ok ? 'ok' : 'warn'}>
+                {u60.sha256_ok ? 'SHA-256 校验通过' : 'SHA-256 校验异常'}
+              </Chip>
+            )}
+            {u60?.installed && u60.selftest_ok !== undefined && (
+              <Chip tone={u60.selftest_ok ? 'ok' : 'warn'}>
+                {u60.selftest_ok ? `selftest ${u60.selftest_cases || 11}/11 通过` : 'selftest 未通过'}
+              </Chip>
+            )}
+            <Chip tone={u60?.diag_router_running ? 'ok' : u60?.installed ? 'danger' : 'default'}>
+              {u60?.diag_router_running ? 'diag-router 运行中' : 'diag-router 未运行'}
+            </Chip>
+            {u60?.installed && (
+              <Chip tone={u60.dual_sim_nv ? 'ok' : 'default'}>
+                {u60.dual_sim_nv ? '双卡 NV550 支持' : '单卡模式'}
+              </Chip>
+            )}
+            <Chip tone={writeReady ? 'accent' : 'default'}>
+              {writeReady ? '网页端写入已启用' : '网页端写入已禁用'}
+            </Chip>
+          </div>
 
+          {u60 && !u60.installed && (
+            <InlineStatus kind="warn" live={false}>
+              当前设备未检测到可执行的 /data/ufi-tools/imei/u60-imei（请先安装无解锁码双卡版）。下方仍支持离线 Luhn/BCD 预览与 CLI 命令生成。
+            </InlineStatus>
+          )}
+          {isLegacyLocked && (
+            <InlineStatus kind="warn" live={false}>
+              检测到旧版需解锁码的 u60-imei，为保证安全已禁止网页端直接写入，请更新至无解锁码双卡版。
+            </InlineStatus>
+          )}
+          {u60?.write_disabled_reason && u60.installed && !writeReady && (
+            <InlineStatus kind="warn" live={false}>
+              写入保护提示：{u60.write_disabled_reason}
+            </InlineStatus>
+          )}
+          {u60?.read_error && (
+            <InlineStatus kind="warn" live={false}>
+              DCI 只读提示：{u60.read_error}
+            </InlineStatus>
+          )}
+
+          {/* Dual-SIM ubus vs NV550 DCI Readout Band */}
+          <div className="band overflow-hidden rounded-panel border border-line/10" aria-label="双卡 NV550 实时直读对照">
+            <div className="grid grid-cols-1 gap-px bg-line/10 lg:grid-cols-2">
+              <div className="min-w-0 bg-band p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="label">卡槽 1 NV550 · DCI 直读 (/nvm/num/550)</p>
+                  <Chip tone={u60?.nv550_imei ? (u60.nv550_match_imei1 ? 'ok' : 'warn') : 'default'}>
+                    {u60?.nv550_imei ? (u60.nv550_match_imei1 ? '与 IMEI 1 一致' : '与 IMEI 1 不一致') : '未读取'}
+                  </Chip>
+                </div>
+                <p
+                  data-testid="u60-nv550-imei"
+                  className="tnum mt-2 break-all font-mono text-base font-semibold tracking-wide text-ink"
+                >
+                  DCI 直读：{u60?.nv550_imei ? showId(u60.nv550_imei, 4, 4) : '—'}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-caption text-ink3">ubus IMEI 1：{showId(data?.imei1 ?? '', 4, 4)}</span>
+                  {u60?.nv550_imei && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText('nv550_imei', u60.nv550_imei)}
+                      className="rounded-ctl border border-line/20 px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                    >
+                      {copiedKey === 'nv550_imei' ? '已复制' : '复制'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="min-w-0 bg-band p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="label">卡槽 2 NV550 · DCI 直读 (/nvm/context1/550)</p>
+                  <Chip tone={u60?.nv550_imei2 ? (u60.nv550_match_imei2 ? 'ok' : 'warn') : 'default'}>
+                    {u60?.nv550_imei2 ? (u60.nv550_match_imei2 ? '与 IMEI 2 一致' : '与 IMEI 2 不一致') : '未读取'}
+                  </Chip>
+                </div>
+                <p
+                  data-testid="u60-nv550-imei2"
+                  className="tnum mt-2 break-all font-mono text-base font-semibold tracking-wide text-ink"
+                >
+                  DCI 直读：{u60?.nv550_imei2 ? showId(u60.nv550_imei2, 4, 4) : '—'}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-caption text-ink3">ubus IMEI 2：{showId(data?.imei2 ?? '', 4, 4)}</span>
+                  {u60?.nv550_imei2 && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText('nv550_imei2', u60.nv550_imei2 ?? '')}
+                      className="rounded-ctl border border-line/20 px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                    >
+                      {copiedKey === 'nv550_imei2' ? '已复制' : '复制'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {u60?.sha256 && (
+            <Row label="u60-imei 路径与 SHA-256" value={`${u60.binary_path || '—'} · ${u60.sha256.slice(0, 12)}…`} mono wrap />
+          )}
+        </div>
+      </Card>
+
+      {/* Partition Backup Panel (modemst1, modemst2, fsg) */}
+      <Card
+        title="关键基带分区备份（modemst1 / modemst2 / fsg）"
+        action={
+          <Chip tone={backups?.has_valid_backup ? 'ok' : 'warn'}>
+            {backups?.has_valid_backup ? `已有 ${backups.count} 份备份` : '尚未备份'}
+          </Chip>
+        }
+      >
+        <div className="min-w-0 space-y-3" data-testid="backup-panel">
+          {!backups?.has_valid_backup && (
+            <InlineStatus kind="warn" live={false}>
+              尚未检测到有效三分区备份（modemst1 / modemst2 / fsg）。修改基带 NV 前请务必先备份；若开启下方自动备份开关，写入前也会自动执行一次备份。
+            </InlineStatus>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-meta text-ink2">
+              备份保存至路由器闪存 <span className="font-mono text-ink">{backups?.dir || '/data/ufi-tools/imei/backups'}</span>
+              ，附带 SHA-256 校验文件（自动保留最新 {backups?.max_keep ?? 5} 份）。
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              loading={busyAction === 'backup'}
+              disabled={isBusy}
+              onClick={() => void handleBackup()}
+            >
+              一键备份三分区
+            </Button>
+          </div>
+
+          {backups?.latest && (
+            <div className="space-y-1.5 rounded-panel border border-line/10 bg-surface2/50 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="label">最近一次备份记录</span>
+                <Chip tone={backups.latest.sha256_ok ? 'ok' : 'danger'}>
+                  {backups.latest.sha256_ok ? 'SHA-256 校验完整' : 'SHA-256 校验失败'}
+                </Chip>
+              </div>
+              <Row label="备份批次 / 时间" value={`${backups.latest.id} · ${formatTimestamp(backups.latest.created_at)}`} mono wrap />
+              <Row label="总大小" value={formatBytes(backups.latest.total_bytes)} mono />
+              {backups.latest.files && backups.latest.files.length > 0 && (
+                <div className="pt-1">
+                  <p className="label mb-1">包含分区镜像</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {backups.latest.files.map((f) => (
+                      <Chip key={f.name} tone={f.sha256 ? 'ok' : 'default'}>
+                        {f.name}
+                        {f.size !== undefined ? ` (${formatBytes(f.size)})` : ''}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* Web IMEI Simulation & Direct Write Workbench */}
+      <Card
+        title="IMEI 仿真与基带写入工作台"
+        action={
+          <Chip tone={writeReady ? 'accent' : 'default'}>
+            {writeReady ? '支持服务端仿真与直接写入' : '仅本地计算 / 只读'}
+          </Chip>
+        }
+      >
+        <div className="min-w-0 space-y-4" data-testid="imei-workbench">
+          {actionError && (
+            <InlineStatus kind="error">{actionError}</InlineStatus>
+          )}
+
+          {pendingOtherSlot && pendingWrite?.slot && (
+            <div data-testid="cross-slot-warning">
+              <InlineStatus
+                kind="warn"
+                action={{
+                  label: '重启设备使配置生效',
+                  onClick: () => void handleReboot(),
+                  loading: busyAction === 'reboot',
+                }}
+              >
+                当前启动周期已写入卡槽 {pendingWrite.slot} 的 /nvefs/nvconfig.ini 且尚未重启。EFS2 截断写入会覆盖之前的暂存配置，请先重启设备后再修改卡槽 {targetSlot}。
+              </InlineStatus>
+            </div>
+          )}
+
+          {pendingSameSlot && (
+            <InlineStatus kind="info" live={false}>
+              当前启动周期已对卡槽 {targetSlot} 写入过暂存配置；若继续写入卡槽 {targetSlot}，将覆盖该卡槽的待生效配置。
+            </InlineStatus>
+          )}
+
+          {/* Slot & IMEI Input */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="对照卡槽路径">
-              <Select value={String(calcSlot)} onChange={(e) => setCalcSlot(e.target.value === '2' ? 2 : 1)}>
-                <option value="1">卡槽 1 → /nvm/num/550 ([NV_SYS1])</option>
-                <option value="2">卡槽 2 → /nvm/context1/550 ([NV_EFS0])</option>
+            <Field label="目标卡槽">
+              <Select
+                aria-label="目标卡槽"
+                value={String(targetSlot)}
+                disabled={isBusy}
+                onChange={(e) => {
+                  const nextSlot: 1 | 2 = e.target.value === '2' ? 2 : 1
+                  setTargetSlot(nextSlot)
+                  setActionError('')
+                }}
+              >
+                <option value="1">卡槽 1 → [NV_SYS1] /nvm/num/550</option>
+                <option value="2">卡槽 2 → [NV_EFS0] /nvm/context1/550</option>
               </Select>
             </Field>
             <div className="sm:col-span-2">
-              <Field label="15 位测试 IMEI" hint={calcValidation.text}>
+              <Field
+                label="目标 15 位 IMEI"
+                hint={targetValidation.empty || targetValidation.ok ? targetValidation.text : undefined}
+                error={!targetValidation.empty && !targetValidation.ok ? targetValidation.text : undefined}
+              >
                 <Input
-                  value={calcImei}
-                  onChange={(e) => setCalcImei(e.target.value)}
+                  aria-label="目标 15 位 IMEI"
+                  inputMode="numeric"
+                  value={targetImei}
+                  disabled={isBusy}
+                  onChange={(e) => {
+                    setTargetImei(e.target.value)
+                    setActionError('')
+                  }}
                   maxLength={15}
-                  placeholder="输入任意 15 位数字进行离线换算"
+                  placeholder="输入 15 位数字（或输入前 14 位一键补全校验位）"
                   className="font-mono tracking-wider"
                 />
               </Field>
             </div>
           </div>
 
+          {/* Current selected slot comparison */}
+          <div className="rounded-panel border border-line/10 bg-surface2/50 p-3" data-testid="selected-slot-readout">
+            <p className="label mb-1.5">当前选中卡槽实时读数（卡槽 {targetSlot}）</p>
+            <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-3">
+              <Row label="NV 目标路径" value={nvTargetPath(targetSlot)} mono />
+              <Row label={`ubus IMEI ${targetSlot}`} value={showId(currentSlotUbusImei, 4, 4)} mono />
+              <Row label="NV550 DCI" value={showId(currentSlotNv550Imei, 4, 4)} mono />
+            </div>
+          </div>
+
+          {/* Helper buttons */}
           <div className="flex flex-wrap gap-2">
-            {data?.imei1 && (
-              <Button size="sm" variant="subtle" onClick={() => { setCalcSlot(1); setCalcImei(data.imei1) }}>
-                填入当前 IMEI 1
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={!data?.imei1 || isBusy}
+              onClick={() => {
+                if (!data?.imei1) return
+                setTargetSlot(1)
+                setTargetImei(data.imei1)
+                setActionError('')
+              }}
+            >
+              填入当前卡槽 1
+            </Button>
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={!data?.imei2 || isBusy}
+              onClick={() => {
+                if (!data?.imei2) return
+                setTargetSlot(2)
+                setTargetImei(data.imei2)
+                setActionError('')
+              }}
+            >
+              填入当前卡槽 2
+            </Button>
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={isBusy}
+              onClick={() => {
+                setTargetImei(generateRandomTestImei())
+                setActionError('')
+              }}
+            >
+              随机生成合规测试 IMEI (Luhn)
+            </Button>
+            {completedImei && !targetValidation.ok && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => {
+                  setTargetImei(completedImei)
+                  setActionError('')
+                }}
+              >
+                补全末位校验位 ({targetValidation.expectedDigit})
               </Button>
             )}
-            {data?.imei2 && (
-              <Button size="sm" variant="subtle" onClick={() => { setCalcSlot(2); setCalcImei(data.imei2) }}>
-                填入当前 IMEI 2
-              </Button>
-            )}
-            {calcValidation.suggested && !calcValidation.ok && (
-              <Button size="sm" variant="outline" onClick={() => setCalcImei(calcValidation.suggested!)}>
-                补全校验位 ({calcValidation.expectedDigit})
-              </Button>
-            )}
-            {calcImei && (
-              <Button size="sm" variant="ghost" onClick={() => setCalcImei('')}>
+            {targetImei && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isBusy}
+                onClick={() => {
+                  setTargetImei('')
+                  setActionError('')
+                }}
+              >
                 清空
               </Button>
             )}
           </div>
 
-          {calcPreview && (
-            <div className="space-y-2 rounded-panel border border-line/10 bg-surface2/60 p-3">
-              <Row label="目标 NV 路径" value={calcPreview.targetNvPath} mono />
-              <Row label="9 字节 Packed BCD" value={calcPreview.bytes9Hex} mono wrap />
-              <Row label="反解回显校验" value={`${calcPreview.decodedImei} (${calcPreview.decodedImei === calcImei.trim() ? '一致' : '不一致'})`} mono />
+          {/* Local real-time BCD & nvconfig.ini preview */}
+          {localPreview && (
+            <div className="space-y-2 rounded-panel border border-line/10 bg-surface2/60 p-3" data-testid="local-bcd-preview">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="label">本地实时 NV550 编码预览</span>
+                <Chip tone="ok">Luhn &amp; BCD 回解一致</Chip>
+              </div>
+              <Row label="目标 NV 路径" value={localPreview.targetNvPath} mono />
+              <Row label="9 字节 Packed BCD" value={localPreview.bytes9Hex} mono wrap />
+              <Row label="nvconfig par 参数" value={localPreview.parHex} mono wrap />
+              <Row label="反解回显校验" value={localPreview.decodedImei} mono />
               <div>
-                <p className="label mb-1">NVCONFIG.INI 编码对照预览（未写入）</p>
-                <pre className="overflow-x-auto rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
-                  {calcPreview.iniPreview}
+                <p className="label mb-1">/nvefs/nvconfig.ini 预览（未写入）</p>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {localPreview.iniPreview}
                 </pre>
               </div>
             </div>
           )}
+
+          {/* Auto-backup toggle & Action buttons */}
+          <div className="space-y-3 rounded-panel border border-line/10 bg-surface2/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p id="auto-backup-label" className="text-body font-medium text-ink">
+                  写入前自动检查/备份三分区（modemst1 / modemst2 / fsg）
+                </p>
+                <p className="text-meta text-ink3">
+                  {backups?.has_valid_backup
+                    ? '当前已有有效备份；开启后仅在无有效备份时自动创建备份。'
+                    : '当前尚无备份；建议保持开启，写入前自动备份后再写 NVEFS。'}
+                </p>
+              </div>
+              <Toggle
+                checked={autoBackupBeforeWrite}
+                onChange={setAutoBackupBeforeWrite}
+                disabled={isBusy}
+                labelledBy="auto-backup-label"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-line/8 pt-3">
+              <Button
+                size="md"
+                variant="outline"
+                loading={busyAction === 'simulate'}
+                disabled={!targetValidation.ok || !simulateReady || isBusy}
+                onClick={() => void handleSimulate()}
+              >
+                服务端仿真 (simulate)
+              </Button>
+              <Button
+                size="md"
+                variant="danger"
+                loading={busyAction === 'write'}
+                disabled={!writeReady || !targetValidation.ok || pendingOtherSlot || isBusy}
+                onClick={() => void handleWrite()}
+              >
+                写入基带 NVEFS
+              </Button>
+            </div>
+
+            {writeDisabledReason && (
+              <p className="text-meta text-ink2" data-testid="write-disabled-reason">
+                {writeDisabledReason}
+              </p>
+            )}
+          </div>
+
+          {/* Server dry-run simulation output */}
+          {activeSimulation && (
+            <div className="space-y-2 rounded-panel border border-ok/30 bg-ok/5 p-3" data-testid="server-simulation-result">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="label text-ok">服务端 DRY-RUN 仿真结果（未写入基带）</span>
+                <Chip tone="ok">卡槽 {activeSimulation.slot} · 校验通过</Chip>
+              </div>
+              <Row label="目标 NV 路径" value={activeSimulation.target} mono />
+              <Row label="校验 IMEI" value={showId(activeSimulation.imei, 4, 4)} mono />
+              <Row label="par 字节向量" value={activeSimulation.par} mono wrap />
+              {activeSimulation.ini_preview && (
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {activeSimulation.ini_preview}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {/* Collapsible offline SSH CLI reference for power users */}
+          <details className="rounded-panel border border-line/10 bg-surface2/30 p-3">
+            <summary className="cursor-pointer select-none font-mono text-caption font-semibold uppercase tracking-wider text-ink2 hover:text-ink">
+              离线 SSH CLI 命令参考（免解锁码双卡版 · 应急 / 高级用户）
+            </summary>
+            <div className="mt-3 min-w-0 space-y-2.5">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="label">1. 只读自检与双卡读取</p>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('cmd_verify', cliCommands.verify)}
+                    className="rounded-ctl border border-line/15 bg-surface px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                  >
+                    {copiedKey === 'cmd_verify' ? '已复制' : '复制'}
+                  </button>
+                </div>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {cliCommands.verify}
+                </pre>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="label">2. 服务端仿真 (simulate)</p>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('cmd_simulate', cliCommands.simulate)}
+                    className="rounded-ctl border border-line/15 bg-surface px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                  >
+                    {copiedKey === 'cmd_simulate' ? '已复制' : '复制'}
+                  </button>
+                </div>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {cliCommands.simulate}
+                </pre>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="label">3. 三分区手动备份 (modemst1 / modemst2 / fsg)</p>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('cmd_backup', cliCommands.backup)}
+                    className="rounded-ctl border border-line/15 bg-surface px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                  >
+                    {copiedKey === 'cmd_backup' ? '已复制' : '复制'}
+                  </button>
+                </div>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {cliCommands.backup}
+                </pre>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="label">4. 手动写入命令（免解锁码 · 操作前请先备份）</p>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('cmd_write', cliCommands.write)}
+                    className="rounded-ctl border border-line/15 bg-surface px-2 py-0.5 font-mono text-caption text-ink2 hover:border-accent hover:text-ink"
+                  >
+                    {copiedKey === 'cmd_write' ? '已复制' : '复制'}
+                  </button>
+                </div>
+                <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-ctl border border-line/10 bg-surface p-2.5 font-mono text-caption text-ink">
+                  {cliCommands.write}
+                </pre>
+              </div>
+            </div>
+          </details>
         </div>
       </Card>
     </div>

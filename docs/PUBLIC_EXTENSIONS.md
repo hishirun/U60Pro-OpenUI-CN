@@ -6,7 +6,8 @@
 | 组件 | 源码 | 目标路径 |
 |---|---|---|
 | 首页指标 | `scripts/device/home-qci.cgi` | dashboard `cgi-bin/home-qci` |
-| 双卡与设备标识（纯只读） | `scripts/device/sim-identity.cgi` | dashboard `cgi-bin/sim-identity` |
+| 双卡与设备标识 / IMEI | `scripts/device/sim-identity.cgi` | dashboard `cgi-bin/sim-identity` |
+| 无解锁码双卡 `u60-imei` | `scripts/device/u60-imei/` | `/data/ufi-tools/imei/`（源码与安全安装脚本，详见目录 README） |
 | Mihomo 扩展 | `scripts/device/mihomo-*.cgi`、`mihomo-profiles-lib.sh`、`mihomo-auto-update.sh`、`render-mihomo-config.sh`、`mihomo-templates/` | dashboard `cgi-bin/mihomo-*`（去掉 `.cgi`）、`/data/plugins/mihomo/`（`profiles-lib.sh`、`auto-update.sh`、`render-config.sh`、`templates/`） |
 | WireGuard API | `scripts/device/wireguard.cgi` | dashboard `cgi-bin/wireguard` |
 | 短信转发 API | `scripts/device/sms-forward.cgi` | dashboard `cgi-bin/sms-forward` |
@@ -154,10 +155,17 @@ MRS 数据及订阅由用户自行提供，仓库不包含私人节点或运行�
 DNS 返回有效且不同的 IPv4 时仅更新对应 peer 的 Endpoint，不重建接口或改写配置/密钥。
 DNS 失败或返回 Clash Fake-IP 时保留原地址。数字 IP 和 IPv6 字面量不做 DNS 恢复。
 
-## 双卡与设备标识（纯只读）
+## 双卡与设备标识及无解锁码 IMEI 管理
 
-侧边栏与移动端导航新增独立页面 **双卡标识**（`SimIdentityPage.tsx`），后端为 `scripts/device/sim-identity.cgi`（部署至面板 `cgi-bin/sim-identity`，权限 `755`）。
+侧边栏与移动端导航提供独立页面 **双卡标识**（`SimIdentityPage.tsx`），后端 CGI 为 `scripts/device/sim-identity.cgi`（部署至面板 `cgi-bin/sim-identity`，权限 `755`），并配套可审计的无解锁码双卡 `u60-imei` 源码与部署包（`scripts/device/u60-imei/`，详见 [u60-imei 说明](../scripts/device/u60-imei/README.zh-CN.md)）。
 
-- **严格只读鉴权**：仅允许 `GET` 请求并通过本地 agent Bearer Token 校验；仅读取原厂 `zwrt_zte_mdm.api`（`get_imei`、`get_imei2`、`get_sim_info`、`zte_get_current_slot_info`、`get_zwrt_common_info`、`get_modem_msn`）及 `zte_nwinfo_api` 只读信息，不执行任何基带 NV/EFS2 写入或飞行模式切换。
-- **信息总览与脱敏**：展示双卡槽状态、运营商 / UTF-16BE SPN 解码、ICCID / IMSI / PLMN、PIN 余次、IMEI 1/2 及设备硬件/固件版本，支持截图一键脱敏。
-- **纯本地离线研究工具**：页面内置浏览器端离线 Luhn 校验与高通 9 字节 NV550 BCD 编码对照预览，不向设备或基带发送任何字节。
+- **仓库发布边界**：公共仓库仅包含 `u60-imei-stock.c`、`check_env.sh`、`install_u60_imei.sh`、`SHA256SUMS.txt` 与说明文档；不包含编译产物、高通专有共享库（`libdiag.so*`、`libc.so`）或旧版受限二进制。已验证无解锁码双卡发行版二进制 SHA-256 为 `31ba70fb4b96320f110e99e2da9157653e61b05cf806ca95e8cd1839c2015a61`。
+- **严格鉴权与防注入门控**：
+  - `GET` 与 `POST /cgi-bin/sim-identity` 均在 CGI 入口通过本地 agent（`http://192.168.0.1:9090/api/device`）校验 Bearer Token（`401` fail-closed，拦截换行/回车注入）；`POST` 校验 `Content-Length`（`1..8192`）与同源 `Origin`/`Referer`。
+  - 全部 DIAG / EFS2 与分区备份操作通过 `/usr/bin/flock`（`/tmp/.u60-imei-diag.lock`）串行化，并在每次退出时清理 `/tmp/.u60_*` 临时文件。
+  - `simulate` 与 `write` 在 CGI 与 C 程序两侧均严格校验 `slot`（`1|2`）与 15 位纯数字 Luhn `imei`。
+  - `write` 要求双重二次确认（JSON 体 `confirm: true`，且 `X-Confirm: true` 请求头或 URL `?confirm=true` 查询参数——兼容原厂 `dashboard-uhttpd` 过滤自定义头的特点）；若检测到未安装、旧版受限 `legacy-locked`（`b09ded57...`）、SHA-256 不匹配、`selftest` 失败或 `diag-router` 未运行，网页端自动禁用写入并拒绝写入请求。
+- **双卡 NV550 读写与三分区备份**：
+  - `GET` 汇总原厂 `zwrt_zte_mdm.api` / `zte_nwinfo_api` 双卡槽与硬件信息，以及 `u60-imei read --slot all` DCI 直读结果（卡槽 1 `[NV_SYS1] /nvm/num/550`、卡槽 2 `[NV_EFS0] /nvm/context1/550`），支持截图一键脱敏。
+  - 网页工作台支持实时 Luhn 校验与末位校验位补全、本地 9 字节 NV550 BCD 编码预览、服务端 `simulate` 干跑预览、一键三分区备份（`modemst1`、`modemst2`、`fsg` 各 4 MiB 至 `/data/ufi-tools/imei/backups/`，目录 `700`/文件 `600`，附带 `.sha256` 与 `SHA256SUMS` 并滚动保留最新 5 份），以及写入前自动备份保护。
+- **单重启周期单卡槽写入保护**：`u60-imei write` 每次通过 DIAG EFS2 以截断模式（`EFS_O_WRONLY_CREAT_TRUNC`）重建 `/nvefs/nvconfig.ini` 并逐字节回读校验 + `EFS2_DIAG_SYNC` 刷盘，单文件仅写入单个卡槽节区。CGI 通过 `/data/ufi-tools/imei/pending-write.json` 与 `/proc/sys/kernel/random/boot_id` 跟踪待重启状态：同一启动周期内若已有未重启生效的卡槽写入记录，默认拒绝向另一卡槽覆盖写入（`409 Conflict`），提示用户先重启生效后再修改第二卡槽。
