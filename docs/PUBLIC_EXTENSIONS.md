@@ -120,7 +120,7 @@ GB 按原厂 1024³ 字节换算；不改月重置日。回读失败恢复之前
 - **定时自动更新**：每个配置可独立设置自动更新周期（6h/12h/24h/72h/168h），设备端可按需通过 cron（如每小时执行 `/bin/sh /data/plugins/mihomo/auto-update.sh`）触发后台刷新。
 - **多接口面板连接**：`mihomo-connect` 校验 `SERVER_ADDR` 属于本机任意网卡 IPv4（LAN / WireGuard / Tailscale 等），避免通过隧道访问时出现面板地址不匹配。
 - **高并发与全量国内分流优化**：
-  - **内核级国内 IP 直通**：`render-mihomo-config.sh` 自动将当前模板或本地规则集的国内 IP 段（`ChinaIP`/`cn_ip`/`u60-cn-ip`）写入 `tun.route-exclude-address-set`，国内所有 App 的 TCP/UDP/QUIC（IPv4/IPv6）流量直接在 Linux 内核与高通 IPA 硬件转发层走 `br-lan ↔ rmnet_data0`，完全绕过用户态 Mihomo TUN 与重定向拷贝；同时启用 `tun.stack: mixed`、`mtu: 1400`、`find-process-mode: off`、`tcp-concurrent: true`、`profile.store-fake-ip: true` 及 `sniffer.force-dns-mapping: false` / `override-destination: false`。
+  - **内核级国内 IP 直通与低功耗调优**：`render-mihomo-config.sh` 自动将当前模板或本地规则集的国内 IP 段（`ChinaIP`/`cn_ip`/`u60-cn-ip`）写入 `tun.route-exclude-address-set`，国内所有 App 的 TCP/UDP/QUIC（IPv4/IPv6）流量直接在 Linux 内核与高通 IPA 硬件转发层走 `br-lan ↔ rmnet_data0`，完全绕过用户态 Mihomo TUN 与重定向拷贝；同时启用 `tun.stack: mixed`、`mtu: 1400`、`find-process-mode: off`、`tcp-concurrent: true`、`profile.store-fake-ip: true`、`log-level: warning`，并为所有 `url-test`/`fallback` 分组开启 `lazy: true` 与 `interval >= 1800`，减少 5G 基带后台唤醒；以及 `sniffer.force-dns-mapping: false` / `override-destination: false`。
   - **防限流 HTTP/2 DoH 与 LAN DNS 直达**：`apply-mihomo-dns.sh` 将国内直连解析统一为 IP 直连 HTTP/2 DoH（`https://223.5.5.5/dns-query`、`https://1.12.12.12/dns-query`），覆盖 `China`/`Direct`/`AppleCN` 规则集及主流国内 App/CDN 域名，避免蜂窝网络高并发 UDP:53 触发限流黑洞；`mihomo-forwarding.sh` 在 TUN 启用时将 `br-lan` IPv4/IPv6（含链路本地）53 端口重定向至 Mihomo `:1053`（消除 `dnsmasq` 双发放大与 IPv6 绕行漏解析），放行本机 `mihomo0` 双向回包与 `br-lan` DNAT 免 `syn_flood` 限速，并在停用时完整回收（公网侧 WAN 防火墙保持不变）。
 
 ## 可选 Mihomo DNS 分流

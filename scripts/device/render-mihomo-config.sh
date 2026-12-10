@@ -32,7 +32,7 @@ case "$template_id" in
 esac
 
 if [ "$("$base/yq" '."proxy-groups" | length' "$target")" = 0 ]; then
-    "$base/yq" -i '."proxy-groups" = [{"name":"节点选择","type":"select","proxies":(["自动选择","DIRECT"] + [.proxies[].name]),"use":((."proxy-providers" // {}) | keys)},{"name":"自动选择","type":"url-test","proxies":[.proxies[].name],"use":((."proxy-providers" // {}) | keys),"url":"https://www.gstatic.com/generate_204","interval":300}]' "$target"
+    "$base/yq" -i '."proxy-groups" = [{"name":"节点选择","type":"select","proxies":(["自动选择","DIRECT"] + [.proxies[].name]),"use":((."proxy-providers" // {}) | keys)},{"name":"自动选择","type":"url-test","proxies":[.proxies[].name],"use":((."proxy-providers" // {}) | keys),"url":"https://www.gstatic.com/generate_204","interval":1800,"lazy":true}]' "$target"
 fi
 if [ "$("$base/yq" '.rules | length' "$target")" = 0 ]; then
     "$base/yq" -i '.rules = ["MATCH," + ."proxy-groups"[0].name]' "$target"
@@ -42,7 +42,7 @@ fi
   ."allow-lan" = false |
   ."bind-address" = "127.0.0.1" |
   .mode = "rule" |
-  ."log-level" = "info" |
+  ."log-level" = "warning" |
   ."external-controller" = "192.168.0.1:9091" |
   ."external-ui" = "/data/plugins/mihomo/ui" |
   .secret = strenv(MIHOMO_SECRET) |
@@ -50,7 +50,8 @@ fi
   ."find-process-mode" = "off" |
   ."tcp-concurrent" = true |
   .profile = {"store-selected":true,"store-fake-ip":true} |
-  .tun = {"enable":true,"device":"mihomo0","stack":"mixed","auto-route":true,"auto-redirect":true,"auto-detect-interface":true,"mtu":1400,"dns-hijack":["any:53","tcp://any:53"],"route-exclude-address":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"]}
+  .tun = {"enable":true,"device":"mihomo0","stack":"mixed","auto-route":true,"auto-redirect":true,"auto-detect-interface":true,"mtu":1400,"dns-hijack":["any:53","tcp://any:53"],"route-exclude-address":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"]} |
+  with(."proxy-groups"[] | select(.type == "url-test" or .type == "fallback"); .lazy = true | with(select((.interval // 0) < 1800); .interval = 1800))
 ' "$target"
 "$base/yq" -i '.secret style="double"' "$target"
 
