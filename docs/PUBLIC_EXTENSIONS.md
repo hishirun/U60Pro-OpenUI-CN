@@ -122,7 +122,7 @@ GB 按原厂 1024³ 字节换算；不改月重置日。回读失败恢复之前
 - **定时自动更新**：每个配置可独立设置自动更新周期（6h/12h/24h/72h/168h），设备端可按需通过 cron（如每小时执行 `/bin/sh /data/plugins/mihomo/auto-update.sh`）触发后台刷新。
 - **多接口面板连接**：`mihomo-connect` 校验 `SERVER_ADDR` 属于本机任意网卡 IPv4（LAN / WireGuard / Tailscale 等），避免通过隧道访问时出现面板地址不匹配。
 - **高并发与全量国内分流优化**：
-  - **内核级国内 IP 直通与低功耗调优**：`render-mihomo-config.sh` 自动将当前模板或本地规则集的国内 IP 段（`ChinaIP`/`cn_ip`/`u60-cn-ip`）写入 `tun.route-exclude-address-set`，国内所有 App 的 TCP/UDP/QUIC（IPv4/IPv6）流量直接在 Linux 内核与高通 IPA 硬件转发层走 `br-lan ↔ rmnet_data0`，完全绕过用户态 Mihomo TUN 与重定向拷贝；同时启用 `tun.stack: mixed`、`mtu: 1400`、`find-process-mode: off`、`tcp-concurrent: true`、`profile.store-fake-ip: true`、`log-level: warning`，并为所有 `url-test`/`fallback` 分组开启 `lazy: true` 与 `interval >= 1800`，减少 5G 基带后台唤醒；以及 `sniffer.force-dns-mapping: false` / `override-destination: false`。
+  - **内核级国内 IP / Tailscale 网段直通与低功耗调优**：`render-mihomo-config.sh` 自动将当前模板或本地规则集的国内 IP 段（`ChinaIP`/`cn_ip`/`u60-cn-ip`）写入 `tun.route-exclude-address-set`，并在 `tun.route-exclude-address` 中默认包含 Tailscale CGNAT 网段 `100.64.0.0/10`（使 Mihomo 与 Tailscale 的启动顺序无关，避免 Mihomo `auto-redirect` 劫持入站/出站 `100.x` 连接）；同时启用 `tun.stack: mixed`、`mtu: 1400`、`find-process-mode: off`、`tcp-concurrent: true`、`profile.store-fake-ip: true`、`log-level: warning`，并为所有 `url-test`/`fallback` 分组开启 `lazy: true` 与 `interval >= 1800`，减少 5G 基带后台唤醒；以及 `sniffer.force-dns-mapping: false` / `override-destination: false`。支持可选的设备端私有域名清单 `/data/plugins/mihomo/direct-hosts`（`+.domain` 或主机名），与 WireGuard/Tailscale 端点域名一并自动跳过 Fake-IP 并写入直连规则。
   - **防限流 HTTP/2 DoH 与 LAN DNS 直达**：`apply-mihomo-dns.sh` 将国内直连解析统一为 IP 直连 HTTP/2 DoH（`https://223.5.5.5/dns-query`、`https://1.12.12.12/dns-query`），覆盖 `China`/`Direct`/`AppleCN` 规则集及主流国内 App/CDN 域名，避免蜂窝网络高并发 UDP:53 触发限流黑洞；`mihomo-forwarding.sh` 在 TUN 启用时将 `br-lan` IPv4/IPv6（含链路本地）53 端口重定向至 Mihomo `:1053`（消除 `dnsmasq` 双发放大与 IPv6 绕行漏解析），放行本机 `mihomo0` 双向回包与 `br-lan` DNAT 免 `syn_flood` 限速，并在停用时完整回收（公网侧 WAN 防火墙保持不变）。
 
 ## 可选 Mihomo DNS 分流
@@ -142,7 +142,7 @@ MRS 数据及订阅由用户自行提供，仓库不包含私人节点或运行�
 ## Tailscale
 
 网络页增加 Tailscale 标签，提供官方或 Headscale 控制服务器配置、网页登录授权、
-启停及开机连接；安装器只使用官方校验过的 ARM64 核心。默认不接管 DNS、
+启停及开机自动连接（开机后若蜂窝 WAN 尚未就绪，后台有界重试最多 8 次并在手动停止时立即取消）；安装器只使用官方校验过的 ARM64 核心。默认不接管 DNS、
 不接收子网路由或使用出口节点，不开启 Tailscale SSH。
 详见 [安装、路由范围与恢复说明](TAILSCALE.zh-CN.md)。
 
@@ -167,5 +167,5 @@ DNS 失败或返回 Clash Fake-IP 时保留原地址。数字 IP 和 IPv6 字面
   - `write` 要求双重二次确认（JSON 体 `confirm: true`，且 `X-Confirm: true` 请求头或 URL `?confirm=true` 查询参数——兼容原厂 `dashboard-uhttpd` 过滤自定义头的特点）；若检测到未安装、旧版受限 `legacy-locked`（`b09ded57...`）、SHA-256 不匹配、`selftest` 失败或 `diag-router` 未运行，网页端自动禁用写入并拒绝写入请求。
 - **双卡 NV550 读写与三分区备份**：
   - `GET` 汇总原厂 `zwrt_zte_mdm.api` / `zte_nwinfo_api` 双卡槽与硬件信息，以及 `u60-imei read --slot all` DCI 直读结果（卡槽 1 `[NV_SYS1] /nvm/num/550`、卡槽 2 `[NV_EFS0] /nvm/context1/550`），支持截图一键脱敏。
-  - 网页工作台支持实时 Luhn 校验与末位校验位补全、本地 9 字节 NV550 BCD 编码预览、服务端 `simulate` 干跑预览、一键三分区备份（`modemst1`、`modemst2`、`fsg` 各 4 MiB 至 `/data/ufi-tools/imei/backups/`，目录 `700`/文件 `600`，附带 `.sha256` 与 `SHA256SUMS` 并滚动保留最新 5 份），以及写入前自动备份保护。
+  - 网页工作台支持实时 Luhn 校验与末位校验位补全、本地 9 字节 NV550 BCD 编码预览、服务端 `simulate` 干跑预览、一键三分区备份（`modemst1`、`modemst2`、`fsg` 各 4 MiB 至 `/data/ufi-tools/imei/backups/`，目录 `700`/文件 `600`，附带 `.sha256` 与 `SHA256SUMS` 并滚动保留最新 5 份）、写入前自动备份保护，以及支持在写入并通过 EFS2 回读校验后自动重启生效的 **应用并重启** 动作（写入或校验失败时自动中止重启；若重启命令失败则保留待生效横幅与重试提示）。
 - **单重启周期单卡槽写入保护**：`u60-imei write` 每次通过 DIAG EFS2 以截断模式（`EFS_O_WRONLY_CREAT_TRUNC`）重建 `/nvefs/nvconfig.ini` 并逐字节回读校验 + `EFS2_DIAG_SYNC` 刷盘，单文件仅写入单个卡槽节区。CGI 通过 `/data/ufi-tools/imei/pending-write.json` 与 `/proc/sys/kernel/random/boot_id` 跟踪待重启状态：同一启动周期内若已有未重启生效的卡槽写入记录，默认拒绝向另一卡槽覆盖写入（`409 Conflict`），提示用户先重启生效后再修改第二卡槽。

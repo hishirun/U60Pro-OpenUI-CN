@@ -5,12 +5,19 @@ umask 077
 base=/data/plugins/tailscale
 socket=/var/run/u60-tailscaled.sock
 pidfile=/var/run/u60-tailscaled.pid
+stop_marker=$(dirname "$pidfile")/u60-tailscale-manual-stop
+connect_lock=$(dirname "$pidfile")/u60-tailscale-connect.lock
 cli() { sh "$base/run-bounded.sh" 3 "$base/tailscale" --socket="$socket" "$@"; }
 owned() {
  [ -s "$pidfile" ] || return 1
  pid=$(cat "$pidfile")
  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
  [ "$(readlink "/proc/$pid/exe" 2>/dev/null || true)" = "$base/tailscaled" ]
+}
+running_state_ok() {
+ owned || return 1
+ status_json=$(cli status --json 2>/dev/null || true)
+ printf '%s' "$status_json" | grep -Eq '"BackendState"[[:space:]]*:[[:space:]]*"Running"'
 }
 access() {
  action=$1
@@ -56,18 +63,32 @@ start() {
 case "${1:-}" in
  boot)
   [ -f "$base/autostart" ] || exit 0
+  rm -f "$stop_marker"
   # Never block the stock boot path on login or network availability.
-  nohup sh "$base/service.sh" connect > "$base/connect.log" 2>&1 < /dev/null & ;;
+  nohup sh "$base/service.sh" boot_connect > "$base/connect.log" 2>&1 < /dev/null & ;;
+ boot_connect)
+  attempt=0
+  while [ "$attempt" -lt 8 ]; do
+   [ -f "$base/autostart" ] || exit 0
+   [ ! -f "$stop_marker" ] || exit 0
+   sh "$base/service.sh" connect || true
+   if [ -f "$stop_marker" ] || [ ! -f "$base/autostart" ]; then exit 0; fi
+   if running_state_ok; then exit 0; fi
+   attempt=$((attempt + 1))
+   sleep 15
+  done ;;
  start) start ;;
  connect)
-  mkdir /var/run/u60-tailscale-connect.lock 2>/dev/null || exit 0
-  trap 'rmdir /var/run/u60-tailscale-connect.lock 2>/dev/null || true' EXIT
+  mkdir "$connect_lock" 2>/dev/null || exit 0
+  trap 'rmdir "$connect_lock" 2>/dev/null || true' EXIT
+  rm -f "$stop_marker"
   start
   # A small validated Lua helper builds flags; no credentials on a command line.
-  lua "$base/main.lua" connect
+  lua "$base/main.lua" connect || true
   if owned; then access add; fi ;;
  sync) owned; access add ;;
  stop)
+  touch "$stop_marker"
   if owned; then cli down >/dev/null 2>&1 || true; fi
   access remove
   if owned; then kill -TERM "$pid"; fi
@@ -75,6 +96,7 @@ case "${1:-}" in
   # Let the owned daemon unlink its socket, and reject a stale socket on next start.
   for n in 1 2 3 4 5; do [ ! -S "$socket" ] && break; sleep 1; done ;;
  logout)
+  touch "$stop_marker"
   owned
   cli logout >/dev/null
   access remove ;;

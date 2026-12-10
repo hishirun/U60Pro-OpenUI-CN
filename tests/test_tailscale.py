@@ -27,37 +27,42 @@ class TailscaleLuaIsolation(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix', 'POSIX shell service checks')
 class TailscaleOwnedDaemon(unittest.TestCase):
+    def _prepare_sandbox(self, root: Path, pid='123', owned=False, autostart=False):
+        base, bindir = root / 'plugin', root / 'bin'
+        base.mkdir(); bindir.mkdir()
+        (base / 'run-bounded.sh').write_text((SOURCE / 'run-bounded.sh').read_text())
+        if autostart:
+            (base / 'autostart').touch()
+        pidfile, sock, log = root / 'daemon.pid', root / 'daemon.sock', root / 'calls'
+        pidfile.write_text(pid)
+        (root / 'tun').touch()
+        for tool, body in {
+            'readlink': '#!/bin/sh\nprintf "%s\\n" "$FAKE_EXE"\n',
+            'iptables': '#!/bin/sh\nprintf "firewall %s\\n" "$*" >> "$TEST_CALLS"\nexit 1\n',
+            'ip6tables': '#!/bin/sh\nprintf "firewall6 %s\\n" "$*" >> "$TEST_CALLS"\nexit 1\n',
+            'sleep': '#!/bin/sh\nexit 0\n',
+        }.items():
+            path = bindir / tool; path.write_text(body); path.chmod(0o755)
+        cli = base / 'tailscale'
+        cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$TEST_CALLS"\n')
+        cli.chmod(0o755)
+        daemon = base / 'tailscaled'; daemon.write_text('#!/bin/sh\nexit 0\n'); daemon.chmod(0o755)
+        text = (SOURCE / 'service.sh').read_text()
+        text = text.replace('cli() { sh "$base/run-bounded.sh" 3 "$base/tailscale" --socket="$socket" "$@"; }', 'cli() { "$base/tailscale" --socket="$socket" "$@"; }')
+        text = text.replace('base=/data/plugins/tailscale', 'base=' + shlex.quote(str(base)))
+        text = text.replace('socket=/var/run/u60-tailscaled.sock', 'socket=' + shlex.quote(str(sock)))
+        text = text.replace('pidfile=/var/run/u60-tailscaled.pid', 'pidfile=' + shlex.quote(str(pidfile)))
+        text = text.replace('[ -c /dev/net/tun ]', '[ -f ' + shlex.quote(str(root / 'tun')) + ' ]')
+        # Only intercept this test process's shell builtin; never send a real signal.
+        text = text.replace('set -eu', 'set -eu\nkill() { printf "kill %s\\n" "$*" >> "$TEST_CALLS"; }', 1)
+        script = root / 'service.sh'; script.write_text(text)
+        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'],
+                   TEST_CALLS=str(log), FAKE_EXE=str(daemon) if owned else '/unrelated/daemon')
+        return script, env, sock, log
+
     def run_service(self, pid='123', owned=False, mode='stop', existing_socket=False):
         with tempfile.TemporaryDirectory(prefix='u60-ts-test-') as directory:
-            root = Path(directory)
-            base, bindir = root / 'plugin', root / 'bin'
-            base.mkdir(); bindir.mkdir()
-            (base / 'run-bounded.sh').write_text((SOURCE / 'run-bounded.sh').read_text())
-            pidfile, sock, log = root / 'daemon.pid', root / 'daemon.sock', root / 'calls'
-            pidfile.write_text(pid)
-            (root / 'tun').touch()
-            for tool, body in {
-                'readlink': '#!/bin/sh\nprintf "%s\\n" "$FAKE_EXE"\n',
-                'iptables': '#!/bin/sh\nprintf "firewall %s\\n" "$*" >> "$TEST_CALLS"\nexit 1\n',
-                'ip6tables': '#!/bin/sh\nprintf "firewall6 %s\\n" "$*" >> "$TEST_CALLS"\nexit 1\n',
-                'sleep': '#!/bin/sh\nexit 0\n',
-            }.items():
-                path = bindir / tool; path.write_text(body); path.chmod(0o755)
-            cli = base / 'tailscale'
-            cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$TEST_CALLS"\n')
-            cli.chmod(0o755)
-            daemon = base / 'tailscaled'; daemon.write_text('#!/bin/sh\nexit 0\n'); daemon.chmod(0o755)
-            text = (SOURCE / 'service.sh').read_text()
-            text = text.replace('cli() { sh "$base/run-bounded.sh" 3 "$base/tailscale" --socket="$socket" "$@"; }', 'cli() { "$base/tailscale" --socket="$socket" "$@"; }')
-            text = text.replace('base=/data/plugins/tailscale', 'base=' + shlex.quote(str(base)))
-            text = text.replace('socket=/var/run/u60-tailscaled.sock', 'socket=' + shlex.quote(str(sock)))
-            text = text.replace('pidfile=/var/run/u60-tailscaled.pid', 'pidfile=' + shlex.quote(str(pidfile)))
-            text = text.replace('[ -c /dev/net/tun ]', '[ -f ' + shlex.quote(str(root / 'tun')) + ' ]')
-            # Only intercept this test process's shell builtin; never send a real signal.
-            text = text.replace('set -eu', 'set -eu\nkill() { printf "kill %s\\n" "$*" >> "$TEST_CALLS"; }', 1)
-            script = root / 'service.sh'; script.write_text(text)
-            env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'],
-                       TEST_CALLS=str(log), FAKE_EXE=str(daemon) if owned else '/unrelated/daemon')
+            script, env, sock, log = self._prepare_sandbox(Path(directory), pid=pid, owned=owned)
             server = socket.socket(socket.AF_UNIX) if existing_socket else None
             try:
                 if server: server.bind(str(sock))
@@ -91,6 +96,18 @@ class TailscaleOwnedDaemon(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('socket is already in use', result.stderr)
         self.assertNotIn('kill ', calls)
+
+    def test_stop_writes_manual_stop_marker_and_boot_connect_exits_early(self):
+        with tempfile.TemporaryDirectory(prefix='u60-ts-boot-') as directory:
+            root = Path(directory)
+            script, env, _, log = self._prepare_sandbox(root, autostart=True)
+            stop_res = subprocess.run(['sh', str(script), 'stop'], env=env, text=True, capture_output=True, timeout=5)
+            self.assertEqual(stop_res.returncode, 0, stop_res.stderr)
+            self.assertTrue((root / 'u60-tailscale-manual-stop').exists())
+            log.unlink(missing_ok=True)
+            boot_res = subprocess.run(['sh', str(script), 'boot_connect'], env=env, text=True, capture_output=True, timeout=5)
+            self.assertEqual(boot_res.returncode, 0, boot_res.stderr)
+            self.assertFalse(log.exists())
 
 
 if __name__ == '__main__':

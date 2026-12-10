@@ -138,7 +138,7 @@ interface SimIdentityPayload {
   pending_write?: PendingWriteState
 }
 
-type BusyAction = 'backup' | 'simulate' | 'write' | 'reboot' | null
+type BusyAction = 'backup' | 'simulate' | 'write' | 'write_reboot' | 'reboot' | null
 
 function formatSimState(state: string): { label: string; present: boolean } {
   const norm = state.trim().toLowerCase()
@@ -395,89 +395,125 @@ export default function SimIdentityPage() {
     }
   }, [busyAction, data?.pending_write, showId])
 
-  const handleWrite = useCallback(async () => {
-    if (actionLockRef.current || busyAction !== null) return
-    if (!writeReady || !targetValidation.ok || pendingOtherSlot) return
+  const handleWrite = useCallback(
+    async (rebootAfter = false) => {
+      if (actionLockRef.current || busyAction !== null) return
+      if (!writeReady || !targetValidation.ok || pendingOtherSlot) return
 
-    const frozenSlot = targetSlot
-    const frozenImei = cleanTargetImei
-    const frozenAutoBackup = autoBackupBeforeWrite
-    const frozenCurrentImei = currentSlotNv550Imei || currentSlotUbusImei
-    const frozenTargetPath = nvTargetPath(frozenSlot)
-    const frozenHasBackup = Boolean(backups?.has_valid_backup)
-    const frozenBackupLabel = frozenHasBackup
-      ? `已有有效备份 (${backups?.latest?.id || 'SHA-256 已校验'})`
-      : frozenAutoBackup
-        ? '暂无备份（本次写入前将自动备份）'
-        : '暂无备份（未开启自动备份）'
+      const frozenSlot = targetSlot
+      const frozenImei = cleanTargetImei
+      const frozenAutoBackup = autoBackupBeforeWrite
+      const frozenCurrentImei = currentSlotNv550Imei || currentSlotUbusImei
+      const frozenTargetPath = nvTargetPath(frozenSlot)
+      const frozenHasBackup = Boolean(backups?.has_valid_backup)
+      const frozenBackupLabel = frozenHasBackup
+        ? `已有有效备份 (${backups?.latest?.id || 'SHA-256 已校验'})`
+        : frozenAutoBackup
+          ? '暂无备份（本次写入前将自动备份）'
+          : '暂无备份（未开启自动备份）'
 
-    actionLockRef.current = true
-    try {
-      const ok = await confirm({
-        title: `确认写入卡槽 ${frozenSlot} 的基带 IMEI？`,
-        confirmLabel: '确认写入 NVEFS',
-        kind: 'danger',
-        details: [
-          { label: '目标卡槽', value: `卡槽 ${frozenSlot} (${frozenSlot === 1 ? '[NV_SYS1]' : '[NV_EFS0]'})` },
+      actionLockRef.current = true
+      try {
+        const ok = await confirm({
+          title: rebootAfter
+            ? `确认写入卡槽 ${frozenSlot} 并立即重启？`
+            : `确认写入卡槽 ${frozenSlot} 的基带 IMEI？`,
+          confirmLabel: rebootAfter ? '确认应用并重启' : '确认写入 NVEFS',
+          kind: 'danger',
+          details: [
+            { label: '目标卡槽', value: `卡槽 ${frozenSlot} (${frozenSlot === 1 ? '[NV_SYS1]' : '[NV_EFS0]'})` },
+            {
+              label: '当前 → 新 IMEI',
+              value: `${frozenCurrentImei ? showId(frozenCurrentImei, 4, 4) : '未读取'} → ${showId(frozenImei, 4, 4)}`,
+            },
+            { label: 'NV 目标路径', value: frozenTargetPath },
+            { label: '分区备份状态', value: frozenBackupLabel },
+            ...(rebootAfter ? [{ label: '后续动作', value: '写入校验通过后立即重启设备（断网约 10–30 秒）' }] : []),
+          ],
+          consequence: rebootAfter
+            ? '将通过 DIAG EFS2 写入 /nvefs/nvconfig.ini 并完成逐字节回读校验与刷盘；校验通过后立即发送重启命令使基带生效。若写入或校验失败，将自动中止重启；建议提前拔出 SIM 卡或开启飞行模式。'
+            : '将通过 DIAG EFS2 写入 /nvefs/nvconfig.ini 并完成逐字节回读校验与刷盘，需重启设备后基带才生效；同一重启周期仅建议写入一个卡槽，并建议提前拔出 SIM 卡或开启飞行模式、确认已完成分区备份。',
+          recovery: rebootAfter
+            ? '若写入成功但发送重启命令失败，可点击页面「重启设备使配置生效」重试；若需回退，可用同样方式写回原 IMEI 或通过三分区备份恢复。'
+            : '写入后需重启设备使配置生效；若需回退，可用同样方式写回原 IMEI 或通过三分区备份恢复。',
+        })
+        if (!ok) return
+
+        setBusyAction(rebootAfter ? 'write_reboot' : 'write')
+        setActionError('')
+        const res = await req(
+          'POST',
+          '/cgi-bin/sim-identity?confirm=true',
           {
-            label: '当前 → 新 IMEI',
-            value: `${frozenCurrentImei ? showId(frozenCurrentImei, 4, 4) : '未读取'} → ${showId(frozenImei, 4, 4)}`,
+            action: 'write',
+            slot: frozenSlot,
+            imei: frozenImei,
+            confirm: true,
+            auto_backup: frozenAutoBackup,
           },
-          { label: 'NV 目标路径', value: frozenTargetPath },
-          { label: '分区备份状态', value: frozenBackupLabel },
-        ],
-        consequence:
-          '将通过 DIAG EFS2 写入 /nvefs/nvconfig.ini 并完成逐字节回读校验与刷盘，需重启设备后基带才生效；同一重启周期仅建议写入一个卡槽，并建议提前拔出 SIM 卡或开启飞行模式、确认已完成分区备份。',
-        recovery: '写入后需重启设备使配置生效；若需回退，可用同样方式写回原 IMEI 或通过三分区备份恢复。',
-      })
-      if (!ok) return
+          { 'X-Confirm': 'true' },
+          30_000,
+          '',
+        )
+        const wr =
+          res.write_result && typeof res.write_result === 'object'
+            ? (res.write_result as { ok?: boolean; verified?: boolean; error?: string })
+            : null
+        if (wr && (wr.ok !== true || wr.verified !== true)) {
+          throw new Error(
+            typeof wr.error === 'string' && wr.error ? wr.error : '写入回读校验未通过，已中止后续操作',
+          )
+        }
+        mergeServerFragment(res)
+        if (!res.pending_write) await fetchIdentity(false)
+        const didAutoBackup = Boolean(res.auto_backup_created)
 
-      setBusyAction('write')
-      setActionError('')
-      const res = await req(
-        'POST',
-        '/cgi-bin/sim-identity?confirm=true',
-        {
-          action: 'write',
-          slot: frozenSlot,
-          imei: frozenImei,
-          confirm: true,
-          auto_backup: frozenAutoBackup,
-        },
-        { 'X-Confirm': 'true' },
-        30_000,
-        '',
-      )
-      mergeServerFragment(res)
-      if (!res.pending_write) await fetchIdentity(false)
-      const didAutoBackup = Boolean(res.auto_backup_created)
-      toast(
-        didAutoBackup
-          ? `已自动完成三分区备份并写入卡槽 ${frozenSlot} 的 NV550 配置，请重启设备生效`
-          : `已写入卡槽 ${frozenSlot} 的 NV550 配置并完成逐字节回读校验，请重启设备生效`,
-      )
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : '写入基带 NVEFS 失败')
-    } finally {
-      actionLockRef.current = false
-      setBusyAction(null)
-    }
-  }, [
-    autoBackupBeforeWrite,
-    backups?.has_valid_backup,
-    backups?.latest?.id,
-    busyAction,
-    cleanTargetImei,
-    currentSlotNv550Imei,
-    currentSlotUbusImei,
-    fetchIdentity,
-    mergeServerFragment,
-    pendingOtherSlot,
-    showId,
-    targetSlot,
-    targetValidation.ok,
-    writeReady,
-  ])
+        if (!rebootAfter) {
+          toast(
+            didAutoBackup
+              ? `已自动完成三分区备份并写入卡槽 ${frozenSlot} 的 NV550 配置，请重启设备生效`
+              : `已写入卡槽 ${frozenSlot} 的 NV550 配置并完成逐字节回读校验，请重启设备生效`,
+          )
+          return
+        }
+
+        try {
+          await api.reboot()
+          toast(
+            didAutoBackup
+              ? `已自动完成三分区备份、写入卡槽 ${frozenSlot} 并发送重启命令，请等待设备重新上线`
+              : `已写入卡槽 ${frozenSlot} 的 NV550 配置并发送重启命令，请等待设备重新上线`,
+          )
+        } catch (rebootErr) {
+          const msg = rebootErr instanceof Error ? rebootErr.message : '发送重启命令失败'
+          setActionError(
+            `卡槽 ${frozenSlot} 的 NV550 配置已写入并完成回读校验，但发送重启命令失败：${msg}。请点击页面「重启设备使配置生效」重试。`,
+          )
+        }
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : '写入基带 NVEFS 失败')
+      } finally {
+        actionLockRef.current = false
+        setBusyAction(null)
+      }
+    },
+    [
+      autoBackupBeforeWrite,
+      backups?.has_valid_backup,
+      backups?.latest?.id,
+      busyAction,
+      cleanTargetImei,
+      currentSlotNv550Imei,
+      currentSlotUbusImei,
+      fetchIdentity,
+      mergeServerFragment,
+      pendingOtherSlot,
+      showId,
+      targetSlot,
+      targetValidation.ok,
+      writeReady,
+    ],
+  )
 
   const writeDisabledReason = useMemo(() => {
     if (!u60?.installed) return u60?.write_disabled_reason || '未检测到可执行的小体积无解锁码版 u60-imei'
@@ -1105,12 +1141,21 @@ export default function SimIdentityPage() {
               </Button>
               <Button
                 size="md"
-                variant="danger"
+                variant="outline"
                 loading={busyAction === 'write'}
                 disabled={!writeReady || !targetValidation.ok || pendingOtherSlot || isBusy}
-                onClick={() => void handleWrite()}
+                onClick={() => void handleWrite(false)}
               >
                 写入基带 NVEFS
+              </Button>
+              <Button
+                size="md"
+                variant="danger"
+                loading={busyAction === 'write_reboot'}
+                disabled={!writeReady || !targetValidation.ok || pendingOtherSlot || isBusy}
+                onClick={() => void handleWrite(true)}
+              >
+                应用并重启
               </Button>
             </div>
 

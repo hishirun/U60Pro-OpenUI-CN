@@ -379,6 +379,7 @@ test('Write confirmation cancel/accept, X-Confirm + query param, pending-reboot 
   await page.getByLabel('目标卡槽').selectOption('2')
   await expect(page.getByTestId('cross-slot-warning')).toBeVisible()
   await expect(writeBtn).toBeDisabled()
+  await expect(page.getByRole('button', { name: '应用并重启' })).toBeDisabled()
 
   // 4. One-click reboot from pending banner
   await page.getByTestId('pending-reboot-banner').getByRole('button', { name: '重启设备使配置生效' }).click()
@@ -386,6 +387,148 @@ test('Write confirmation cancel/accept, X-Confirm + query param, pending-reboot 
   await expect(rebootDialog).toBeVisible()
   await rebootDialog.getByRole('button', { name: '重启设备' }).click()
   await expect.poll(() => agent.requests({ method: 'POST', path: '/api/device/reboot' }).length).toBe(1)
+})
+
+test('Apply and reboot button: cancel, write verification abort, reboot failure recovery, and success order', async ({
+  page,
+  agent,
+}) => {
+  let writeMode: 'verify-fail' | 'succeed' = 'verify-fail'
+  let rebootFail = false
+  const identityState = makeIdentityPayload({
+    backups: {
+      dir: '/data/ufi-tools/imei/backups',
+      count: 1,
+      has_valid_backup: true,
+      max_keep: 5,
+      latest: {
+        id: '20261210-180000',
+        created_at: '2026-12-10 18:00:00',
+        total_bytes: 12582912,
+        files: [],
+      },
+      items: [],
+    },
+  })
+
+  agent.on('GET', '/cgi-bin/sim-identity', () => ({ data: identityState }))
+  agent.on('POST', '/cgi-bin/sim-identity', ({ body }) => {
+    const reqBody = body as Record<string, unknown>
+    if (reqBody.action !== 'write') return { error: 'unexpected action', status: 400 }
+    if (writeMode === 'verify-fail') {
+      return {
+        data: {
+          action: 'write',
+          write_result: {
+            ok: true,
+            verified: false,
+            error: 'EFS2 回读校验不一致，已中止写入',
+          },
+        },
+      }
+    }
+    identityState.pending_write = {
+      exists: true,
+      pending_reboot: true,
+      rebooted: false,
+      current_boot_id: 'boot-id-1111',
+      slot: 1,
+      imei: String(reqBody.imei),
+      par: '0x08,0x8A,0x66,0x00,0x05,0x07,0x08,0x94,0x83',
+      target: '/nvm/num/550',
+      verified: true,
+      synced: true,
+      boot_id: 'boot-id-1111',
+      written_at: '2026-12-10 21:00:00',
+      previous_imei: SYNTH_IMEI_1,
+    }
+    return {
+      data: {
+        action: 'write',
+        pending_write: identityState.pending_write,
+        write_result: {
+          ok: true,
+          slot: 1,
+          imei: String(reqBody.imei),
+          target: '/nvm/num/550',
+          verified: true,
+          synced: true,
+          reboot_required: true,
+        },
+        auto_backup_created: null,
+      },
+    }
+  })
+  agent.on('POST', '/api/device/reboot', () =>
+    rebootFail ? { error: 'reboot RPC timeout', status: 500 } : { data: {} },
+  )
+
+  await openIdentityPage(page)
+  await page.getByLabel('目标 15 位 IMEI').fill(SYNTH_NEW_IMEI_1)
+  const applyRebootBtn = page.getByRole('button', { name: '应用并重启' })
+  await expect(applyRebootBtn).toBeEnabled()
+
+  // 1. Cancel in confirm modal -> zero mutations
+  await applyRebootBtn.click()
+  const dialog = page.getByRole('dialog', { name: '确认写入卡槽 1 并立即重启？' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('写入校验通过后立即重启设备')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+  expect(agent.mutations()).toEqual([])
+
+  // 2. Confirm when write verification fails -> aborts BEFORE calling /api/device/reboot
+  await applyRebootBtn.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '确认应用并重启' }).click()
+  await expect(page.getByTestId('imei-workbench')).toContainText('EFS2 回读校验不一致')
+  expect(agent.requests({ method: 'POST', path: '/api/device/reboot' })).toHaveLength(0)
+
+  // 3. Write succeeds but /api/device/reboot fails -> pending-reboot banner stays & shows recovery hint
+  writeMode = 'succeed'
+  rebootFail = true
+  await applyRebootBtn.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '确认应用并重启' }).click()
+  await expect(page.getByTestId('pending-reboot-banner')).toBeVisible()
+  await expect(page.getByTestId('imei-workbench')).toContainText('已写入并完成回读校验，但发送重启命令失败')
+  await expect(page.getByTestId('imei-workbench')).toContainText('重启设备使配置生效')
+  expect(agent.requests({ method: 'POST', path: '/api/device/reboot' })).toHaveLength(1)
+
+  // Retry via pending-reboot banner once reboot RPC recovers
+  rebootFail = false
+  await page.getByTestId('pending-reboot-banner').getByRole('button', { name: '重启设备使配置生效' }).click()
+  const rebootDialog = page.getByRole('dialog', { name: '重启设备使配置生效？' })
+  await expect(rebootDialog).toBeVisible()
+  await rebootDialog.getByRole('button', { name: '重启设备' }).click()
+  await expect.poll(() => agent.requests({ method: 'POST', path: '/api/device/reboot' }).length).toBe(2)
+
+  // 4. Clean one-click success: writes first, then triggers /api/device/reboot automatically
+  identityState.pending_write = {
+    exists: false,
+    pending_reboot: false,
+    rebooted: false,
+    current_boot_id: 'boot-id-1111',
+    slot: null,
+    imei: '',
+    par: '',
+    target: '',
+    verified: false,
+    synced: false,
+    boot_id: '',
+    written_at: 0,
+    previous_imei: '',
+  }
+  await page.getByRole('button', { name: '刷新读取' }).click()
+  await expect(page.getByTestId('pending-reboot-banner')).toHaveCount(0)
+  await applyRebootBtn.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '确认应用并重启' }).click()
+  await expect.poll(() => agent.requests({ method: 'POST', path: '/api/device/reboot' }).length).toBe(3)
+  expect(agent.mutations().slice(-2).map((r) => `${r.method} ${r.path}`)).toEqual([
+    'POST /cgi-bin/sim-identity',
+    'POST /api/device/reboot',
+  ])
 })
 
 test('Legacy-locked binary blocks write and stale post-reboot state unblocks cross-slot writes', async ({
@@ -418,6 +561,7 @@ test('Legacy-locked binary blocks write and stale post-reboot state unblocks cro
   await page.getByLabel('目标 15 位 IMEI').fill(SYNTH_NEW_IMEI_1)
   await expect(page.getByRole('button', { name: '服务端仿真 (simulate)' })).toBeDisabled()
   await expect(page.getByRole('button', { name: '写入基带 NVEFS' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '应用并重启' })).toBeDisabled()
   await expect(page.getByTestId('write-disabled-reason')).toContainText('旧版需解锁码')
 
   // Custom / mismatched SHA-256 build shows '自定义构建' and disables simulate + write
@@ -446,6 +590,7 @@ test('Legacy-locked binary blocks write and stale post-reboot state unblocks cro
   await expect(page.getByTestId('u60-imei-badges')).not.toContainText('无解锁码双卡版')
   await expect(page.getByRole('button', { name: '服务端仿真 (simulate)' })).toBeDisabled()
   await expect(page.getByRole('button', { name: '写入基带 NVEFS' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '应用并重启' })).toBeDisabled()
 
   // Now simulate device rebooted (pending_reboot: false, rebooted: true) on refresh
   agent.on('GET', '/cgi-bin/sim-identity', {
@@ -468,6 +613,7 @@ test('Legacy-locked binary blocks write and stale post-reboot state unblocks cro
   await page.getByLabel('目标卡槽').selectOption('2')
   await expect(page.getByTestId('cross-slot-warning')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '写入基带 NVEFS' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '应用并重启' })).toBeEnabled()
 })
 
 for (const width of [320, 375]) {
@@ -575,5 +721,6 @@ test('Double-clicking backup or write confirm fires only one POST, and uninstall
   await page.getByLabel('目标 15 位 IMEI').fill(SYNTH_NEW_IMEI_1)
   await expect(page.getByRole('button', { name: '服务端仿真 (simulate)' })).toBeDisabled()
   await expect(page.getByRole('button', { name: '写入基带 NVEFS' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '应用并重启' })).toBeDisabled()
 })
 

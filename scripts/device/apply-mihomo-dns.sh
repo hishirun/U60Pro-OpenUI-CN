@@ -126,3 +126,65 @@ for rp in China Direct AppleCN cn_domain private_domain; do
         ' "$target"
     fi
 done
+
+add_real_dns_host() {
+    pat=$1
+    bind_domestic=$2
+    export HOST_PAT="$pat"
+    "$base/yq" -i '.dns."fake-ip-filter" = ((.dns."fake-ip-filter" + [strenv(HOST_PAT)]) | unique)' "$target"
+    if [ "$bind_domestic" = true ]; then
+        "$base/yq" -i '.dns."nameserver-policy".[strenv(HOST_PAT)] = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]' "$target"
+    fi
+}
+
+# Never return Fake-IPs to device-hosted Tailscale / WireGuard endpoints or user direct-hosts.
+TS_CONF=${TS_CONFIG:-/data/plugins/tailscale/config.json}
+if [ -s "$TS_CONF" ]; then
+    ts_url=$("$base/yq" -r '.control_url // ""' "$TS_CONF" 2>/dev/null || true)
+    case "$ts_url" in
+        https://*)
+            ts_host=${ts_url#https://}
+            ts_host=${ts_host%%/*}
+            ts_host=${ts_host%%:*}
+            case "$ts_host" in
+                ''|*[!A-Za-z0-9.-]*|*..*|.*|*.) ;;
+                *) add_real_dns_host "$ts_host" false ;;
+            esac
+            ;;
+    esac
+fi
+
+WG_CONF=${WG_CONFIG:-/data/plugins/wireguard/profile.conf}
+if [ -s "$WG_CONF" ]; then
+    sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$WG_CONF" | while IFS= read -r ep; do
+        ep=${ep%%#*}
+        ep=$(printf '%s' "$ep" | tr -d ' \t\r')
+        host=${ep%:*}
+        case "$host" in
+            ''|*[!A-Za-z0-9.-]*|*..*|.*|*.|*:*) continue ;;
+        esac
+        case "$host" in
+            *[!0-9.]*) add_real_dns_host "$host" true ;;
+        esac
+    done
+fi
+
+DIRECT_HOSTS_FILE=${MIHOMO_DIRECT_HOSTS:-$base/direct-hosts}
+if [ -s "$DIRECT_HOSTS_FILE" ]; then
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        entry=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -n "$entry" ] || continue
+        case "$entry" in
+            +.*)
+                dom=${entry#+}
+                dom=${dom#.}
+                case "$dom" in ''|*[!A-Za-z0-9.-]*|*..*|.*|*.) continue ;; esac
+                add_real_dns_host "+.$dom" true
+                ;;
+            *)
+                case "$entry" in ''|*[!A-Za-z0-9.-]*|*..*|.*|*.) continue ;; esac
+                add_real_dns_host "$entry" true
+                ;;
+        esac
+    done < "$DIRECT_HOSTS_FILE"
+fi

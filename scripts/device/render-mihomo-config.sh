@@ -50,7 +50,7 @@ fi
   ."find-process-mode" = "off" |
   ."tcp-concurrent" = true |
   .profile = {"store-selected":true,"store-fake-ip":true} |
-  .tun = {"enable":true,"device":"mihomo0","stack":"mixed","auto-route":true,"auto-redirect":true,"auto-detect-interface":true,"mtu":1400,"dns-hijack":["any:53","tcp://any:53"],"route-exclude-address":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"]} |
+  .tun = {"enable":true,"device":"mihomo0","stack":"mixed","auto-route":true,"auto-redirect":true,"auto-detect-interface":true,"mtu":1400,"dns-hijack":["any:53","tcp://any:53"],"route-exclude-address":["10.0.0.0/8","100.64.0.0/10","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"]} |
   with(."proxy-groups"[] | select(.type == "url-test" or .type == "fallback"); .lazy = true | with(select((.interval // 0) < 1800); .interval = 1800))
 ' "$target"
 "$base/yq" -i '.secret style="double"' "$target"
@@ -102,6 +102,48 @@ fi
 if [ -n "$CN_IP_SET" ]; then
     export CN_IP_SET
     "$base/yq" -i '.tun."route-exclude-address-set" = [strenv(CN_IP_SET)]' "$target"
+fi
+
+# Ensure device-local direct-hosts / WireGuard endpoint hostnames bypass proxies directly.
+prepend_direct_rule() {
+    rule=$1
+    export DIRECT_RULE="$rule"
+    "$base/yq" -i '.rules = (if ((.rules // []) | contains([strenv(DIRECT_RULE)])) then (.rules // []) else ([strenv(DIRECT_RULE)] + (.rules // [])) end)' "$target"
+}
+
+DIRECT_HOSTS_FILE=${MIHOMO_DIRECT_HOSTS:-$base/direct-hosts}
+if [ -s "$DIRECT_HOSTS_FILE" ]; then
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        entry=$(printf '%s' "$raw_line" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ -n "$entry" ] || continue
+        case "$entry" in
+            +.*)
+                dom=${entry#+}
+                dom=${dom#.}
+                case "$dom" in ''|*[!A-Za-z0-9.-]*|*..*|.*|*.) continue ;; esac
+                prepend_direct_rule "DOMAIN-SUFFIX,$dom,DIRECT"
+                ;;
+            *)
+                case "$entry" in ''|*[!A-Za-z0-9.-]*|*..*|.*|*.) continue ;; esac
+                prepend_direct_rule "DOMAIN,$entry,DIRECT"
+                ;;
+        esac
+    done < "$DIRECT_HOSTS_FILE"
+fi
+
+WG_CONF=${WG_CONFIG:-/data/plugins/wireguard/profile.conf}
+if [ -s "$WG_CONF" ]; then
+    sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$WG_CONF" | while IFS= read -r ep; do
+        ep=${ep%%#*}
+        ep=$(printf '%s' "$ep" | tr -d ' \t\r')
+        host=${ep%:*}
+        case "$host" in
+            ''|*[!A-Za-z0-9.-]*|*..*|.*|*.|*:*) continue ;;
+        esac
+        case "$host" in
+            *[!0-9.]*) prepend_direct_rule "DOMAIN,$host,DIRECT" ;;
+        esac
+    done
 fi
 
 if [ -f "$base/transparent.disabled" ]; then
