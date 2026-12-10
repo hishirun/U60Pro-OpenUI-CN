@@ -47,15 +47,18 @@ fi
   ."external-ui" = "/data/plugins/mihomo/ui" |
   .secret = strenv(MIHOMO_SECRET) |
   .ipv6 = true |
-  .profile = {"store-selected":true} |
+  ."find-process-mode" = "off" |
+  ."tcp-concurrent" = true |
+  .profile = {"store-selected":true,"store-fake-ip":true} |
   .tun = {"enable":true,"device":"mihomo0","stack":"mixed","auto-route":true,"auto-redirect":true,"auto-detect-interface":true,"mtu":1400,"dns-hijack":["any:53","tcp://any:53"],"route-exclude-address":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"]}
 ' "$target"
 "$base/yq" -i '.secret style="double"' "$target"
 
-# Keep sniffed domains for rule matching without discarding real HTTPDNS IPs on direct apps.
+# Keep sniffed domains for rule matching without reverse-mapping shared CDN IPs
+# or discarding real HTTPDNS/direct IPs on domestic apps.
 if [ "$("$base/yq" '.sniffer.enable // false' "$target")" = true ]; then
     "$base/yq" -i '
-      .sniffer."force-dns-mapping" = true |
+      .sniffer."force-dns-mapping" = false |
       .sniffer."parse-pure-ip" = true |
       .sniffer."override-destination" = false |
       (select(.sniffer.sniff.HTTP != null) | .sniffer.sniff.HTTP."override-destination" = false) |

@@ -40,43 +40,44 @@ export DNS_CN_PATH="$base/ruleset/u60-dns-cn.mrs"
    "+.douyinvod.com", "+.douyinpic.com", "+.byteimg.com", "+.amemv.com",
    "+.lan", "+.local"
  ]) | unique) |
- .dns."default-nameserver" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."proxy-server-nameserver" = (((.dns."proxy-server-nameserver" // []) | select(length > 0)) // ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"])
+ .dns."default-nameserver" = ["223.5.5.5", "119.29.29.29"] |
+ .dns."proxy-server-nameserver" = (((.dns."proxy-server-nameserver" // []) | select(length > 0)) // ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"])
 ' "$target"
 "$base/yq" -i '
  .dns.nameserver = [("https://1.1.1.1/dns-query#" + strenv(DNS_PROXY_GROUP)), ("https://8.8.8.8/dns-query#" + strenv(DNS_PROXY_GROUP))] |
- .dns."direct-nameserver" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
+ .dns."direct-nameserver" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  .dns."direct-nameserver-follow-policy" = false |
- .dns."nameserver-policy"."rule-set:u60-dns-cn" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.cn" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.jd.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.360buyimg.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.taobao.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.tmall.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.alicdn.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.alipay.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.alipayobjects.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.mmstat.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.qq.com" = ["119.29.29.29#DIRECT", "223.5.5.5#DIRECT"] |
- .dns."nameserver-policy"."+.qqmusic.com" = ["119.29.29.29#DIRECT", "223.5.5.5#DIRECT"] |
- .dns."nameserver-policy"."+.tencent.com" = ["119.29.29.29#DIRECT", "223.5.5.5#DIRECT"] |
- .dns."nameserver-policy"."+.gtimg.com" = ["119.29.29.29#DIRECT", "223.5.5.5#DIRECT"] |
- .dns."nameserver-policy"."+.music.163.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.douyinvod.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.douyinpic.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.byteimg.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
- .dns."nameserver-policy"."+.amemv.com" = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"] |
+ .dns."nameserver-policy"."rule-set:u60-dns-cn" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.cn" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.jd.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.360buyimg.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.taobao.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.tmall.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.alicdn.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.alipay.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.alipayobjects.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.mmstat.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.qq.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.qqmusic.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.tencent.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.gtimg.com" = ["https://1.12.12.12/dns-query", "https://223.5.5.5/dns-query"] |
+ .dns."nameserver-policy"."+.music.163.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.douyinvod.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.douyinpic.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.byteimg.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
+ .dns."nameserver-policy"."+.amemv.com" = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"] |
  del(.dns.fallback, .dns."fallback-filter")
 ' "$target"
 
-# Also bind any active template's domestic domain rule-providers to domestic direct DNS
-# so CDN domains present in China/Direct/cn_domain never fall through to overseas DoH.
-for rp in China Direct cn_domain private_domain; do
+# Also bind any active template's domestic domain rule-providers to domestic DoH DNS
+# so CDN domains present in China/Direct/AppleCN/cn_domain never fall through to overseas DoH
+# or trigger cellular UDP:53 flood throttling.
+for rp in China Direct AppleCN cn_domain private_domain; do
     if "$base/yq" -e '."rule-providers"."'"$rp"'".behavior == "domain"' "$target" >/dev/null 2>&1; then
         export RP_KEY="rule-set:$rp"
         "$base/yq" -i '
           .dns."fake-ip-filter" = ((.dns."fake-ip-filter" + [strenv(RP_KEY)]) | unique) |
-          .dns."nameserver-policy".[strenv(RP_KEY)] = ["223.5.5.5#DIRECT", "119.29.29.29#DIRECT"]
+          .dns."nameserver-policy".[strenv(RP_KEY)] = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
         ' "$target"
     fi
 done
