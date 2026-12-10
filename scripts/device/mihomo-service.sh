@@ -7,6 +7,7 @@ case "${1:-status}" in
 boot) [ -f "$base/enabled" ] || exit 0; exec sh "$0" start ;;
 check) exec "$base/mihomo" -t -d "$base" -f "$base/config.yaml" ;;
 start)
+ [ -w /proc/sys/net/ipv6/route/max_size ] && echo 16384 > /proc/sys/net/ipv6/route/max_size 2>/dev/null || true
  if running; then sh "$base/forwarding.sh" sync; exit 0; fi
  sh "$0" check
  trap '' HUP
